@@ -117,7 +117,23 @@ export interface CardInvoiceSummary {
   pendingCount: number;
   totalCount: number;
   dueStatus: DueStatusInfo;
-  limitUsagePercent: number | null;
+  payments: CardInvoicePayment[];
+}
+
+export interface CardInvoicePayment {
+  id: string;
+  card_id: string;
+  competence_month: string;
+  amount: number;
+  paid_at: string;
+}
+
+export interface InvoicePaymentInput extends CardInvoicePayment {
+  settleFull: boolean;
+}
+
+export interface DashboardTransaction extends Transaction {
+  invoiceEntry?: 'payment' | 'balance' | 'purchase';
 }
 
 export interface MonthlySummary {

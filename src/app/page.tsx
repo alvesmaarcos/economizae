@@ -8,6 +8,7 @@ import { Dialog } from 'primereact/dialog';
 import { Button } from 'primereact/button';
 import Header from '@/components/Header';
 import BalanceAdjustmentDialog from '@/components/BalanceAdjustmentDialog';
+import InvoicePaymentDialog from '@/components/InvoicePaymentDialog';
 import SummaryCards from '@/components/SummaryCards';
 import BillsToPaySection from '@/components/BillsToPaySection';
 import CategoryCharts from '@/components/CategoryCharts';
@@ -21,18 +22,24 @@ import AuthScreen from '@/components/AuthScreen';
 import TelegramLinkDialog from '@/components/TelegramLinkDialog';
 import { supabase } from '@/lib/supabase';
 import {
+  CardInvoicePayment,
+  CardInvoiceSummary,
   Category,
   CreateTransactionInput,
+  InvoicePaymentInput,
   PaymentCard,
   Transaction
 } from '@/types/finance';
 import {
+  calculateCardInvoicesForMonth,
   calculateMonthlySummary,
   formatBRL,
   formatCompetenceMonthBR,
   formatDateBR,
   getCompetenceMonth,
-  getBalanceReferenceDate
+  getBalanceReferenceDate,
+  getBalanceToday,
+  getInvoiceDashboardTransactions
 } from '@/lib/finance-calculations';
 import { setupPrimeReactLocale } from '@/lib/primereact-locale';
 import { createFinanceRepository } from '@/services/finance-repository';
@@ -43,6 +50,8 @@ const legacyFinanceKeys = [
   'economizae_cards_v1',
   'economizae_seeded_v1'
 ];
+const emptyTransactions: Transaction[] = [];
+const emptyPayments: CardInvoicePayment[] = [];
 
 export default function HomePage() {
   const [darkMode, setDarkMode] = React.useState(false);
@@ -164,7 +173,12 @@ function Dashboard({
     return new Date(now.getFullYear(), now.getMonth(), 1, 12, 0, 0);
   });
 
-  const [transactions, setTransactions] = React.useState<Transaction[]>([]);
+  const [monthData, setMonthData] = React.useState<{
+    month: string;
+    transactions: Transaction[];
+    payments: CardInvoicePayment[];
+  } | null>(null);
+  const [creditUsage, setCreditUsage] = React.useState<ReadonlyMap<string, number>>(() => new Map());
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [cards, setCards] = React.useState<PaymentCard[]>([]);
   const [activeTab, setActiveTab] =
@@ -188,6 +202,12 @@ function Dashboard({
   const [cardModalVisible, setCardModalVisible] = React.useState(false);
   const [telegramVisible, setTelegramVisible] = React.useState(false);
   const [deletingTx, setDeletingTx] = React.useState<Transaction | null>(null);
+  const [invoiceToPay, setInvoiceToPay] = React.useState<{
+    invoice: CardInvoiceSummary;
+    settleFull: boolean;
+  } | null>(null);
+  const [paymentToUndo, setPaymentToUndo] = React.useState<CardInvoicePayment | null>(null);
+  const [undoingPayment, setUndoingPayment] = React.useState(false);
 
   const competenceMonth = React.useMemo(
     () => getCompetenceMonth(selectedMonthDate),
@@ -211,16 +231,19 @@ function Dashboard({
     const referenceDate = getBalanceReferenceDate(competenceMonth);
 
     try {
-      const [cats, loadedCards, txs, cashBalance] = await Promise.all([
+      const [cats, loadedCards, txs, cashBalance, payments, usage] = await Promise.all([
         financeRepository.listCategories(),
         financeRepository.listCards(),
         financeRepository.listTransactionsByMonth(competenceMonth),
-        financeRepository.getRealBalance(referenceDate)
+        financeRepository.getRealBalance(referenceDate),
+        financeRepository.listInvoicePayments(competenceMonth),
+        financeRepository.getCardCreditUsage()
       ]);
       if (requestId.current !== id) return;
       setCategories(cats);
       setCards(loadedCards);
-      setTransactions(txs);
+      setMonthData({ month: competenceMonth, transactions: txs, payments });
+      setCreditUsage(usage);
       setRealBalance({ month: competenceMonth, date: referenceDate, amount: cashBalance });
       setLoadError(null);
     } catch (error) {
@@ -239,9 +262,20 @@ function Dashboard({
   }, [loadData]);
 
   const displayedBalance = realBalance?.month === competenceMonth ? realBalance : null;
+  const transactions = monthData?.month === competenceMonth ? monthData.transactions : emptyTransactions;
+  const payments = monthData?.month === competenceMonth ? monthData.payments : emptyPayments;
+  const today = getBalanceToday();
+  const invoices = React.useMemo(
+    () => calculateCardInvoicesForMonth(transactions, cards, competenceMonth, today, payments),
+    [transactions, cards, competenceMonth, today, payments]
+  );
+  const { purchases, financialEntries } = React.useMemo(
+    () => getInvoiceDashboardTransactions(transactions, invoices),
+    [transactions, invoices]
+  );
   const summary = React.useMemo(
-    () => calculateMonthlySummary(transactions, undefined, displayedBalance?.amount),
-    [transactions, displayedBalance]
+    () => calculateMonthlySummary(financialEntries, today, displayedBalance?.amount),
+    [financialEntries, today, displayedBalance]
   );
 
   async function handleSaveBalance(date: string, amount: number) {
@@ -347,21 +381,36 @@ function Dashboard({
     });
   };
 
-  const handlePayCardInvoice = async (cardId: string, cardName: string) => {
-    const paidCount = await financeRepository.payCardInvoice(
-      cardId,
-      competenceMonth
-    );
+  async function handlePayCardInvoice(payment: InvoicePaymentInput) {
+    try {
+      await financeRepository.recordInvoicePayment(payment);
+    } catch (error) {
+      await loadData();
+      throw error;
+    }
     await loadData();
     toastRef.current?.show({
       severity: 'success',
-      summary: `Fatura ${cardName} Quitada!`,
-      detail: `${paidCount} compra(s) da fatura de ${formatCompetenceMonthBR(
-        competenceMonth
-      )} marcada(s) como paga(s).`,
+      summary: 'Pagamento registrado',
+      detail: `${formatBRL(payment.amount)} em ${formatDateBR(payment.paid_at)}`,
       life: 3500
     });
-  };
+  }
+
+  async function handleUndoInvoicePayment() {
+    if (!paymentToUndo || undoingPayment) return;
+    setUndoingPayment(true);
+    try {
+      await financeRepository.undoInvoicePayment(paymentToUndo.id);
+      setPaymentToUndo(null);
+      await loadData();
+      toastRef.current?.show({ severity: 'success', summary: 'Pagamento desfeito', life: 3000 });
+    } catch (error) {
+      showActionError(error);
+    } finally {
+      setUndoingPayment(false);
+    }
+  }
 
   const handleConfirmDelete = async (scope: 'single' | 'all_group') => {
     if (!deletingTx) return;
@@ -487,12 +536,14 @@ function Dashboard({
         />
 
         <BillsToPaySection
-          transactions={transactions}
+          transactions={financialEntries}
           categories={categories}
           cards={cards}
-          competenceMonth={competenceMonth}
+          invoices={invoices}
+          creditUsage={creditUsage}
           onTogglePaid={(tx) => handleToggleStatus(tx).catch(showActionError)}
-          onPayCardInvoice={(id, name) => handlePayCardInvoice(id, name).catch(showActionError)}
+          onPayCardInvoice={(invoice, settleFull) => setInvoiceToPay({ invoice, settleFull })}
+          onUndoInvoicePayment={setPaymentToUndo}
           onEdit={handleOpenEditTransaction}
           onOpenNewBill={handleOpenNewTransaction}
         />
@@ -502,10 +553,11 @@ function Dashboard({
           categories={categories}
           summary={summary}
           darkMode={darkMode}
+          hasInvoicePayments={payments.length > 0}
         />
 
         <TransactionList
-          transactions={transactions}
+          transactions={activeTab === 'all' ? purchases : financialEntries}
           categories={categories}
           cards={cards}
           activeTab={activeTab}
@@ -515,6 +567,34 @@ function Dashboard({
           onDeleteRequest={(tx) => setDeletingTx(tx)}
         />
       </div>
+
+      {invoiceToPay && (
+        <InvoicePaymentDialog
+          {...invoiceToPay}
+          onSave={handlePayCardInvoice}
+          onHide={() => setInvoiceToPay(null)}
+        />
+      )}
+
+      {paymentToUndo && (
+        <Dialog
+          header="Desfazer pagamento"
+          visible
+          modal
+          closable={!undoingPayment}
+          closeOnEscape={!undoingPayment}
+          onHide={() => setPaymentToUndo(null)}
+          style={{ width: 'min(92vw, 27rem)' }}
+        >
+          <p className="mt-0">
+            Desfazer o pagamento de <strong>{formatBRL(paymentToUndo.amount)}</strong> registrado em {formatDateBR(paymentToUndo.paid_at)}?
+          </p>
+          <div className="flex justify-content-end gap-2">
+            <Button label="Cancelar" text disabled={undoingPayment} onClick={() => setPaymentToUndo(null)} />
+            <Button label="Desfazer pagamento" severity="danger" loading={undoingPayment} onClick={handleUndoInvoicePayment} />
+          </div>
+        </Dialog>
+      )}
 
       {editingBalance && (
         <BalanceAdjustmentDialog

@@ -1,5 +1,7 @@
 import {
+  CardInvoicePayment,
   CardInvoiceSummary,
+  DashboardTransaction,
   Category,
   CategoryBreakdownItem,
   CreateTransactionInput,
@@ -490,7 +492,8 @@ export function calculateCardInvoicesForMonth(
   transactions: Transaction[],
   cards: PaymentCard[],
   competenceMonth: string,
-  todayISO: string = toISODateString(new Date())
+  todayISO: string = toISODateString(new Date()),
+  payments: CardInvoicePayment[] = []
 ): CardInvoiceSummary[] {
   const cardMap = new Map<string, PaymentCard>();
   for (const card of cards) {
@@ -510,10 +513,17 @@ export function calculateCardInvoicesForMonth(
   >();
 
   const [yearNum, monthNum] = competenceMonth.split('-').map(Number);
+  const paymentsByCard = new Map<string, CardInvoicePayment[]>();
+  for (const payment of payments) {
+    if (payment.competence_month !== competenceMonth) continue;
+    const cardPayments = paymentsByCard.get(payment.card_id) ?? [];
+    cardPayments.push(payment);
+    paymentsByCard.set(payment.card_id, cardPayments);
+  }
 
   for (const tx of transactions) {
     if (tx.type !== 'expense' || tx.payment_method !== 'credit_card') continue;
-    if (!tx.card_id) continue;
+    if (!tx.card_id || tx.competence_month !== competenceMonth) continue;
 
     const card = cardMap.get(tx.card_id);
     if (!card) continue;
@@ -549,10 +559,12 @@ export function calculateCardInvoicesForMonth(
 
   return Array.from(grouped.values())
     .map((item) => {
-      const totalAmount =
-        Math.round((item.pendingAmount + item.paidAmount) * 100) / 100;
-      const invoiceStatus: 'paid' | 'pending' =
-        item.pendingCount === 0 ? 'paid' : 'pending';
+      const invoicePayments = paymentsByCard.get(item.card.id) ?? [];
+      const paidCents = invoicePayments.reduce((total, payment) => total + Math.round(payment.amount * 100), 0);
+      const openCents = Math.round(item.pendingAmount * 100);
+      const legacyPaidCents = Math.round(item.paidAmount * 100);
+      const pendingAmount = Math.max(0, openCents - paidCents) / 100;
+      const invoiceStatus = pendingAmount === 0 ? 'paid' : 'pending';
       const dueStatus = getDueStatus(
         {
           status: invoiceStatus,
@@ -563,28 +575,76 @@ export function calculateCardInvoicesForMonth(
         todayISO
       );
 
-      const limitUsagePercent =
-        item.card.credit_limit && item.card.credit_limit > 0
-          ? Math.min(
-              100,
-              Math.round((totalAmount / item.card.credit_limit) * 1000) / 10
-            )
-          : null;
-
       return {
         card: item.card,
         competenceMonth,
         dueDateISO: item.dueDateISO,
-        pendingAmount: item.pendingAmount,
-        paidAmount: item.paidAmount,
-        totalAmount,
+        pendingAmount,
+        paidAmount: (legacyPaidCents + paidCents) / 100,
+        totalAmount: (openCents + legacyPaidCents) / 100,
         pendingCount: item.pendingCount,
         totalCount: item.totalCount,
         dueStatus,
-        limitUsagePercent
+        payments: invoicePayments
       };
     })
     .sort((a, b) => a.dueDateISO.localeCompare(b.dueDateISO));
+}
+
+export function getInvoiceDashboardTransactions(
+  transactions: Transaction[],
+  invoices: CardInvoiceSummary[]
+): { purchases: DashboardTransaction[]; financialEntries: DashboardTransaction[] } {
+  const managedCards = new Set(invoices.filter((invoice) => invoice.payments.length > 0).map((invoice) => invoice.card.id));
+  const purchases = transactions.map<DashboardTransaction>((tx) =>
+    tx.status === 'pending' && tx.type === 'expense' && tx.payment_method === 'credit_card' &&
+    tx.card_id && managedCards.has(tx.card_id)
+      ? { ...tx, invoiceEntry: 'purchase' }
+      : tx
+  );
+  const financialEntries = purchases.filter((tx) => tx.invoiceEntry !== 'purchase');
+
+  for (const invoice of invoices) {
+    if (!invoice.payments.length) continue;
+    const invoiceFields = {
+      type: 'expense',
+      payment_method: 'credit_card',
+      card_id: invoice.card.id,
+      competence_month: invoice.competenceMonth,
+      category_id: null,
+      recurrence_type: 'single',
+      recurrence_group_id: null,
+      installment_current: null,
+      installment_total: null,
+      notes: null
+    } as const;
+    if (invoice.pendingAmount > 0) {
+      financialEntries.push({
+        ...invoiceFields,
+        id: `invoice-balance-${invoice.card.id}`,
+        invoiceEntry: 'balance',
+        description: `Saldo da fatura ${invoice.card.name}`,
+        status: 'pending',
+        amount: invoice.pendingAmount,
+        due_date: invoice.dueDateISO,
+        paid_at: null
+      });
+    }
+    for (const payment of invoice.payments) {
+      financialEntries.push({
+        ...invoiceFields,
+        id: `invoice-payment-${payment.id}`,
+        invoiceEntry: 'payment',
+        description: `Pagamento da fatura ${invoice.card.name}`,
+        status: 'paid',
+        amount: payment.amount,
+        due_date: payment.paid_at,
+        paid_at: payment.paid_at
+      });
+    }
+  }
+
+  return { purchases, financialEntries };
 }
 
 /**

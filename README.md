@@ -13,6 +13,7 @@ Aplicativo web responsivo construído com **Next.js (App Router)**, **TypeScript
     - **Saldo Previsto no Fim do Mês**: saldo real acrescido das entradas pendentes e descontado das despesas pendentes do mês selecionado.
 - **Recorrência e Parcelamentos**:
   - Lançamentos **Únicos**, **Fixos Mensais** (12 meses) e **Parcelados** (`2x` a `60x`, com opção de registrar no histórico parcelas já pagas).
+- **Faturas de cartão** com pagamentos parciais ou integrais, histórico e uso atual do limite considerando todas as parcelas em aberto.
 - **Gráficos Interativos (`PrimeReact Chart` / `Chart.js`)**:
   - Rosca de Despesas por Categoria (detalhando Pago vs. Pendente) e Barras de Fluxo Mensal.
 - **Contas individuais**. Cada pessoa entra com e-mail e senha e acessa seus dados no Supabase.
@@ -34,7 +35,7 @@ Acesse `http://localhost:3000` no navegador.
 
 ## Configurando o Supabase
 
-1. No SQL Editor do Supabase, execute [supabase/schema.sql](./supabase/schema.sql) em um banco novo. Para um banco que já recebeu o schema anterior, aplique as atualizações que ainda faltam: [supabase/account-access.sql](./supabase/account-access.sql) para o login e [supabase/balance-adjustments.sql](./supabase/balance-adjustments.sql) para o saldo acumulado.
+1. No SQL Editor do Supabase, execute [supabase/schema.sql](./supabase/schema.sql) em um banco novo. Em um banco existente, aplique as atualizações pendentes nesta ordem. Primeiro, [supabase/account-access.sql](./supabase/account-access.sql) para o login, depois [supabase/balance-adjustments.sql](./supabase/balance-adjustments.sql) para o saldo acumulado e, por último, [supabase/card-invoice-payments.sql](./supabase/card-invoice-payments.sql) para os pagamentos e o uso do limite do cartão. Aplique a migração antes de publicar a interface.
 2. Copie `.env.example` para `.env.local` e preencha `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Use a chave pública Publishable ou a chave `anon` legada.
 3. Para publicar na Vercel, configure as mesmas variáveis em **Production** antes do deploy.
 4. No Supabase Auth, habilite o cadastro por e-mail e **Confirm email**, defina a **Site URL** como a URL de produção e configure SMTP para enviar confirmações a usuários externos.

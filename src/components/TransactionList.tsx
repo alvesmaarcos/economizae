@@ -11,6 +11,7 @@ import { Tag } from 'primereact/tag';
 import { Button } from 'primereact/button';
 import {
   Category,
+  DashboardTransaction,
   PAYMENT_METHOD_LABELS,
   PaymentCard,
   PaymentMethod,
@@ -29,7 +30,7 @@ export type TransactionTabFilter =
   | 'bills_to_pay';
 
 interface TransactionListProps {
-  transactions: Transaction[];
+  transactions: DashboardTransaction[];
   categories: Category[];
   cards: PaymentCard[];
   activeTab: TransactionTabFilter;
@@ -150,7 +151,7 @@ export default function TransactionList({
     cardMap
   ]);
 
-  const dateBodyTemplate = (tx: Transaction) => {
+  const dateBodyTemplate = (tx: DashboardTransaction) => {
     const hasDifferentPurchaseDate =
       tx.purchase_date && tx.purchase_date !== tx.due_date;
 
@@ -165,7 +166,7 @@ export default function TransactionList({
             Compra: {formatDateBR(tx.purchase_date)}
           </span>
         )}
-        {tx.paid_at && tx.status === 'paid' && (
+        {tx.paid_at && tx.status === 'paid' && tx.invoiceEntry !== 'payment' && (
           <span className="text-xs text-green-600">
             Baixa: {formatDateBR(tx.paid_at)}
           </span>
@@ -257,7 +258,10 @@ export default function TransactionList({
     );
   };
 
-  const statusBodyTemplate = (tx: Transaction) => {
+  const statusBodyTemplate = (tx: DashboardTransaction) => {
+    if (tx.invoiceEntry === 'purchase') {
+      return <Tag value="Na fatura" severity="info" className="text-xs" />;
+    }
     const info = getDueStatus(tx);
     return (
       <Tag
@@ -287,7 +291,10 @@ export default function TransactionList({
     );
   };
 
-  const actionsBodyTemplate = (tx: Transaction) => {
+  const actionsBodyTemplate = (tx: DashboardTransaction) => {
+    if (tx.invoiceEntry === 'payment' || tx.invoiceEntry === 'balance') {
+      return <span className="text-xs text-color-secondary">Painel da fatura</span>;
+    }
     const isPaid = tx.status === 'paid';
     const toggleLabel =
       tx.type === 'income'
@@ -300,17 +307,19 @@ export default function TransactionList({
 
     return (
       <div className="flex align-items-center justify-content-end gap-1">
-        <Button
-          icon={isPaid ? 'pi pi-undo' : 'pi pi-check'}
-          rounded
-          outlined={isPaid}
-          severity={isPaid ? 'secondary' : 'success'}
-          size="small"
-          onClick={() => onToggleStatus(tx)}
-          tooltip={toggleLabel}
-          tooltipOptions={{ position: 'top' }}
-          aria-label={toggleLabel}
-        />
+        {tx.invoiceEntry !== 'purchase' && (
+          <Button
+            icon={isPaid ? 'pi pi-undo' : 'pi pi-check'}
+            rounded
+            outlined={isPaid}
+            severity={isPaid ? 'secondary' : 'success'}
+            size="small"
+            onClick={() => onToggleStatus(tx)}
+            tooltip={toggleLabel}
+            tooltipOptions={{ position: 'top' }}
+            aria-label={toggleLabel}
+          />
+        )}
         <Button
           icon="pi pi-pencil"
           rounded

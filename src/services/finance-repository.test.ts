@@ -20,7 +20,7 @@ describe('financeRepository', () => {
 
     await firstAccount.listTransactionsByMonth('2026-11');
     await secondAccount.listTransactionsByMonth('2026-11');
-    await firstAccount.payCardInvoice('card-id', '2026-11');
+    await firstAccount.listInvoicePayments('2026-11');
 
     const filters = fetch.mock.calls.map(([url]) => new URL(String(url)).searchParams);
     expect(filters.map((filter) => filter.get('user_id'))).toEqual([
@@ -28,7 +28,26 @@ describe('financeRepository', () => {
       'eq.second-account',
       'eq.first-account'
     ]);
-    expect(filters[2].get('card_id')).toBe('eq.card-id');
+    expect(filters[2].get('competence_month')).toBe('eq.2026-11');
+  });
+
+  it('sends an idempotency key and delegates invoice payment to the authenticated RPC', async () => {
+    const fetch = vi.fn<typeof globalThis.fetch>(async () => new Response(null, { status: 204 }));
+    const repository = createFinanceRepository(mockClient(fetch), 'first-account');
+    await repository.recordInvoicePayment({
+      id: 'payment-id',
+      card_id: 'card-id',
+      competence_month: '2026-11',
+      amount: 200,
+      paid_at: '2026-10-30',
+      settleFull: false
+    });
+    const [url, request] = fetch.mock.calls[0];
+    expect(new URL(String(url)).pathname).toBe('/rest/v1/rpc/record_card_invoice_payment');
+    expect(JSON.parse(String(request?.body))).toEqual({
+      payment_id: 'payment-id', target_card: 'card-id', target_month: '2026-11',
+      payment_amount: 200, payment_date: '2026-10-30', settle_full: false
+    });
   });
 
   it('reports cloud errors without returning local data or trying to reseed', async () => {

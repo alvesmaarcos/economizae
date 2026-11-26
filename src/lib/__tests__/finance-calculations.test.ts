@@ -7,7 +7,8 @@ import {
   calculateMonthlySummary,
   generateRecurringTransactions,
   getBalanceReferenceDate,
-  getDueStatus
+  getDueStatus,
+  getInvoiceDashboardTransactions
 } from '../finance-calculations';
 import {
   CreateTransactionInput,
@@ -263,7 +264,38 @@ describe('finance-calculations', () => {
     expect(invoices[0].pendingAmount).toBe(500);
     expect(invoices[0].pendingCount).toBe(2);
     expect(invoices[0].dueDateISO).toBe('2026-11-10');
-    expect(invoices[0].limitUsagePercent).toBe(10); // 500 / 5000 = 10%
+    const payment = {
+      id: 'payment-1',
+      card_id: 'card-nubank',
+      competence_month: '2026-11',
+      amount: 199.99,
+      paid_at: '2026-10-30'
+    };
+    const payments = [
+      payment,
+      { ...payment, id: 'payment-2', amount: 0.01 },
+      { ...payment, id: 'another-month', competence_month: '2026-12' },
+      { ...payment, id: 'another-card', card_id: 'card-itau' }
+    ];
+    const [partiallyPaid] = calculateCardInvoicesForMonth(txs, DEFAULT_CARDS, '2026-11', '2026-11-08', payments);
+    expect(partiallyPaid).toMatchObject({ pendingAmount: 300, paidAmount: 200, totalAmount: 500 });
+
+    const { purchases, financialEntries } = getInvoiceDashboardTransactions(txs, [partiallyPaid]);
+    expect(purchases.map(({ amount, invoiceEntry }) => ({ amount, invoiceEntry }))).toEqual([
+      { amount: 400, invoiceEntry: 'purchase' },
+      { amount: 100, invoiceEntry: 'purchase' }
+    ]);
+    expect(financialEntries.find((entry) => entry.invoiceEntry === 'payment')?.paid_at).toBe('2026-10-30');
+    expect(calculateMonthlySummary(financialEntries, '2026-11-08', 1000)).toMatchObject({
+      expensePaid: 200, billsToPayTotal: 300, expenseTotal: 500, projectedBalance: 700
+    });
+    expect(calculateCategoryBreakdown(purchases, DEFAULT_CATEGORIES).map((item) => item.totalAmount)).toEqual([400, 100]);
+
+    const [settled] = calculateCardInvoicesForMonth(txs, DEFAULT_CARDS, '2026-11', '2026-11-08', [
+      ...payments, { ...payment, id: 'payment-3', amount: 300 }
+    ]);
+    expect(settled.dueStatus.state).toBe('paid');
+    expect(getInvoiceDashboardTransactions(txs, [settled]).financialEntries.every((entry) => entry.status === 'paid')).toBe(true);
   });
 
   it('classifica corretamente o status de vencimento e agrupa categorias', () => {
