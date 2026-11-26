@@ -9,25 +9,29 @@ import { Button } from 'primereact/button';
 import { ProgressBar } from 'primereact/progressbar';
 import {
   Category,
+  CardInvoicePayment,
+  CardInvoiceSummary,
   CreateTransactionInput,
+  DashboardTransaction,
   PAYMENT_METHOD_LABELS,
   PaymentCard,
   Transaction
 } from '@/types/finance';
 import {
-  calculateCardInvoicesForMonth,
   formatBRL,
   formatDateBR,
   getDueStatus
 } from '@/lib/finance-calculations';
 
 interface BillsToPaySectionProps {
-  transactions: Transaction[];
+  transactions: DashboardTransaction[];
   categories: Category[];
   cards: PaymentCard[];
-  competenceMonth: string;
+  invoices: CardInvoiceSummary[];
+  creditUsage: ReadonlyMap<string, number>;
   onTogglePaid: (tx: Transaction) => void;
-  onPayCardInvoice: (cardId: string, cardName: string) => void;
+  onPayCardInvoice: (invoice: CardInvoiceSummary, settleFull: boolean) => void;
+  onUndoInvoicePayment: (payment: CardInvoicePayment) => void;
   onEdit: (tx: Transaction) => void;
   onOpenNewBill: (preset?: Partial<CreateTransactionInput>) => void;
 }
@@ -36,9 +40,11 @@ export default function BillsToPaySection({
   transactions,
   categories,
   cards,
-  competenceMonth,
+  invoices,
+  creditUsage,
   onTogglePaid,
   onPayCardInvoice,
+  onUndoInvoicePayment,
   onEdit,
   onOpenNewBill
 }: BillsToPaySectionProps) {
@@ -53,11 +59,6 @@ export default function BillsToPaySection({
     cards.forEach((c) => map.set(c.id, c));
     return map;
   }, [cards]);
-
-  const cardInvoices = React.useMemo(
-    () => calculateCardInvoicesForMonth(transactions, cards, competenceMonth),
-    [transactions, cards, competenceMonth]
-  );
 
   const pendingBills = React.useMemo(() => {
     return transactions
@@ -170,7 +171,9 @@ export default function BillsToPaySection({
     </span>
   );
 
-  const actionsBodyTemplate = (tx: Transaction) => (
+  const actionsBodyTemplate = (tx: DashboardTransaction) => tx.invoiceEntry === 'balance' ? (
+    <span className="text-xs text-color-secondary">Pague pelo painel da fatura</span>
+  ) : (
     <div className="flex align-items-center justify-content-end gap-2">
       <Button
         label="Pagar"
@@ -243,7 +246,7 @@ export default function BillsToPaySection({
   return (
     <Card className="mb-4 shadow-1 border-round-xl">
       {/* PAINEL DE RESUMO DAS FATURAS DE CARTÃO DO MÊS */}
-      {cardInvoices.length > 0 && (
+      {invoices.length > 0 && (
         <div className="mb-4 pb-3 border-bottom-1 surface-border">
           <div className="flex align-items-center justify-content-between mb-2">
             <span className="text-sm font-bold flex align-items-center gap-2">
@@ -257,124 +260,154 @@ export default function BillsToPaySection({
           </div>
 
           <div className="grid">
-            {cardInvoices.map((inv) => (
-              <div
-                key={inv.card.id}
-                className="col-12 md:col-6 lg:col-4"
-              >
+            {invoices.map((inv) => {
+              const committedAmount = creditUsage.get(inv.card.id) ?? 0;
+              const limit = inv.card.credit_limit;
+              const percent = limit && limit > 0 ? Math.round((committedAmount / limit) * 1000) / 10 : null;
+              return (
                 <div
-                  className="p-3 border-round-xl border-1 h-full flex flex-column justify-content-between"
-                  style={{
-                    borderColor: `${inv.card.color}66`,
-                    backgroundColor: `${inv.card.color}0D`
-                  }}
+                  key={inv.card.id}
+                  className="col-12 md:col-6 lg:col-4"
                 >
-                  <div>
-                    <div className="flex align-items-center justify-content-between gap-2 mb-2">
-                      <div className="flex align-items-center gap-2">
-                        <span
-                          className="inline-flex align-items-center justify-content-center border-round-lg text-white shadow-1"
-                          style={{
-                            width: '2.2rem',
-                            height: '2.2rem',
-                            backgroundColor: inv.card.color
-                          }}
-                        >
-                          <i className="pi pi-credit-card" />
-                        </span>
-                        <div>
-                          <span className="font-bold text-sm block">
-                            Fatura {inv.card.name}
+                  <div
+                    className="p-3 border-round-xl border-1 h-full flex flex-column justify-content-between"
+                    style={{
+                      borderColor: `${inv.card.color}66`,
+                      backgroundColor: `${inv.card.color}0D`
+                    }}
+                  >
+                    <div>
+                      <div className="flex align-items-center justify-content-between gap-2 mb-2">
+                        <div className="flex align-items-center gap-2">
+                          <span
+                            className="inline-flex align-items-center justify-content-center border-round-lg text-white shadow-1"
+                            style={{
+                              width: '2.2rem',
+                              height: '2.2rem',
+                              backgroundColor: inv.card.color
+                            }}
+                          >
+                            <i className="pi pi-credit-card" />
                           </span>
-                          <span className="text-xs text-color-secondary">
-                            Vencimento:{' '}
-                            <strong>{formatDateBR(inv.dueDateISO)}</strong>
+                          <div>
+                            <span className="font-bold text-sm block">
+                              Fatura {inv.card.name}
+                            </span>
+                            <span className="text-xs text-color-secondary">
+                              Vencimento:{' '}
+                              <strong>{formatDateBR(inv.dueDateISO)}</strong>
+                            </span>
+                          </div>
+                        </div>
+
+                        <Tag
+                          value={inv.dueStatus.label}
+                          severity={inv.dueStatus.severity}
+                          icon={`pi ${inv.dueStatus.icon}`}
+                          className="text-xs"
+                        />
+                      </div>
+
+                      <div className="flex justify-content-between align-items-baseline my-2">
+                        <div>
+                          <span className="text-xs text-color-secondary block">
+                            A Pagar na Fatura
+                          </span>
+                          <span className="text-xl font-bold text-orange-500">
+                            {formatBRL(inv.pendingAmount)}
+                          </span>
+                        </div>
+                        <div className="text-right text-xs text-color-secondary">
+                          <span>Total no mês: {formatBRL(inv.totalAmount)}</span>
+                          <span className="block">Já pago {formatBRL(inv.paidAmount)}</span>
+                          <span className="block">
+                            {inv.payments.length === 0 && `${inv.pendingCount} pendente(s) de `}
+                            {inv.totalCount} compra(s)
                           </span>
                         </div>
                       </div>
 
-                      <Tag
-                        value={inv.dueStatus.label}
-                        severity={inv.dueStatus.severity}
-                        icon={`pi ${inv.dueStatus.icon}`}
-                        className="text-xs"
-                      />
-                    </div>
-
-                    <div className="flex justify-content-between align-items-baseline my-2">
-                      <div>
-                        <span className="text-xs text-color-secondary block">
-                          A Pagar na Fatura
-                        </span>
-                        <span className="text-xl font-bold text-orange-500">
-                          {formatBRL(inv.pendingAmount)}
-                        </span>
-                      </div>
-                      <div className="text-right text-xs text-color-secondary">
-                        <span>Total no mês: {formatBRL(inv.totalAmount)}</span>
-                        <span className="block">
-                          {inv.pendingCount} pendente(s) de {inv.totalCount}{' '}
-                          compra(s)
-                        </span>
-                      </div>
-                    </div>
-
-                    {inv.limitUsagePercent !== null &&
-                      inv.card.credit_limit && (
+                      {percent !== null && limit !== null && (
                         <div className="mb-3">
-                          <div className="flex justify-content-between text-xs text-color-secondary mb-1">
-                            <span>Uso do limite no mês</span>
+                          <div className="flex flex-wrap justify-content-between gap-1 text-xs text-color-secondary mb-1">
+                            <span>Uso atual do limite do cartão</span>
                             <span>
-                              {inv.limitUsagePercent}% de{' '}
-                              {formatBRL(inv.card.credit_limit)}
+                              {formatBRL(committedAmount)} de {formatBRL(limit)} ({percent.toLocaleString('pt-BR')}%)
                             </span>
                           </div>
                           <ProgressBar
-                            value={inv.limitUsagePercent}
+                            aria-label="Uso atual do limite do cartão"
+                            value={Math.min(percent, 100)}
                             showValue={false}
                             color={inv.card.color}
                             style={{ height: '5px' }}
                           />
                         </div>
                       )}
-                  </div>
+                      {inv.payments.length > 0 && (
+                        <details className="mb-3 text-sm">
+                          <summary className="cursor-pointer font-medium">Histórico de pagamentos</summary>
+                          <ul className="list-none p-0 m-0">
+                            {inv.payments.map((payment) => (
+                              <li key={payment.id} className="flex align-items-center justify-content-between gap-2">
+                                <span>{formatDateBR(payment.paid_at)} · {formatBRL(payment.amount)}</span>
+                                <Button
+                                  label="Desfazer"
+                                  text
+                                  size="small"
+                                  aria-label={`Desfazer pagamento de ${formatBRL(payment.amount)} em ${formatDateBR(payment.paid_at)}`}
+                                  onClick={() => onUndoInvoicePayment(payment)}
+                                />
+                              </li>
+                            ))}
+                          </ul>
+                        </details>
+                      )}
+                    </div>
 
-                  <div className="flex align-items-center justify-content-between gap-2 pt-2 border-top-1 surface-border">
-                    <Button
-                      label="+ Compra"
-                      icon="pi pi-plus"
-                      size="small"
-                      text
-                      onClick={() =>
-                        onOpenNewBill({
-                          type: 'expense',
-                          status: 'pending',
-                          payment_method: 'credit_card',
-                          card_id: inv.card.id
-                        })
-                      }
-                    />
-                    {inv.pendingCount > 0 ? (
+                    <div className="flex flex-wrap align-items-center justify-content-between gap-2 pt-2 border-top-1 surface-border">
                       <Button
-                        label="Pagar Fatura Inteira"
-                        icon="pi pi-check-circle"
-                        severity="success"
+                        label="+ Compra"
+                        icon="pi pi-plus"
                         size="small"
+                        text
                         onClick={() =>
-                          onPayCardInvoice(inv.card.id, inv.card.name)
+                          onOpenNewBill({
+                            type: 'expense',
+                            status: 'pending',
+                            payment_method: 'credit_card',
+                            card_id: inv.card.id
+                          })
                         }
                       />
-                    ) : (
-                      <Tag
-                        value="Fatura Quitada"
-                        severity="success"
-                        icon="pi pi-check"
-                      />
-                    )}
+                      {inv.pendingAmount > 0 ? (
+                        <>
+                          <Button
+                            label="Adiantar pagamento"
+                            size="small"
+                            outlined
+                            onClick={() => onPayCardInvoice(inv, false)}
+                          />
+                          <Button
+                            label="Pagar Fatura Inteira"
+                            icon="pi pi-check-circle"
+                            severity="success"
+                            size="small"
+                            onClick={() => onPayCardInvoice(inv, true)}
+                          />
+                        </>
+                      ) : (
+                        <Tag
+                          value="Fatura Quitada"
+                          severity="success"
+                          icon="pi pi-check"
+                        />
+                      )}
+                    </div>
                   </div>
                 </div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}

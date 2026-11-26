@@ -1,8 +1,9 @@
 import { NextResponse } from 'next/server';
-import { prepareExpense, readExpenseExtraction, saoPauloDate } from '@/lib/telegram-expense';
+import { prepareTelegramTransaction, prepareInvoicePayment, readTelegramExtraction, resolveCategoryReply, saoPauloDate,
+  type OpenTelegramInvoice, type TelegramExtraction } from '@/lib/telegram-finance';
 import type { PaymentCard } from '@/types/finance';
 import {
-  createTelegramDatabase, extractExpense, hashTelegramCode, telegramIsConfigured,
+  createTelegramDatabase, extractTelegramEntry, hashTelegramCode, telegramIsConfigured,
   telegramRequest, TelegramRequestError, webhookIsAuthentic
 } from '@/server/telegram-services';
 
@@ -28,7 +29,7 @@ type Draft = {
   notified_at: string | null;
 };
 
-const messageHelp = 'Envie uma despesa como “-25 corte de cabelo” ou “R$ 120 por parcela, geladeira, parcela 3 de 10 no Nubank, vence em 10/12 e ainda não paguei”. Você verá um resumo antes de confirmar.';
+const messageHelp = 'Envie uma movimentação por vez. Exemplos: “-25 corte de cabelo”, “Recebi R$ 300 de um freela” ou “Adiantei R$ 200 da fatura do Nubank ontem”. Você verá um resumo antes de confirmar.';
 const linkHelp = 'Entre no Economizaê e use Telegram → Vincular Telegram para conectar este chat à sua conta.';
 
 class TelegramDatabaseError extends Error {
@@ -66,12 +67,16 @@ async function handleCallback(db: Database, callback: TelegramCallback) {
     draft: draftId, sender: callback.from.id, should_confirm: decision === 'confirm'
   });
   if (error) throw new TelegramDatabaseError('resolve_draft', error);
-  const result = data as { status: string; count?: number };
+  const result = data as { status: string; count?: number; kind?: string; reason?: string };
   const notice = result.status === 'confirmed'
-    ? result.count === 1 ? 'Despesa registrada.' : `${result.count} parcelas registradas.`
+    ? result.kind === 'invoice_payment' ? 'Pagamento de fatura registrado.'
+      : result.kind === 'income' ? 'Receita registrada.'
+      : result.count === 1 ? 'Despesa registrada.' : `${result.count} parcelas registradas.`
     : result.status === 'cancelled' ? 'Lançamento cancelado.'
-    : result.status === 'invalid' ? 'O cartão mudou ou foi removido. Envie a despesa novamente.'
-    : 'Este rascunho expirou ou não está disponível. Envie a despesa novamente.';
+    : result.status === 'invalid' && result.reason === 'invoice_changed'
+      ? 'O saldo ou o cartão da fatura mudou. Envie o pagamento novamente para revisar o valor.'
+    : result.status === 'invalid' ? 'O cartão ou a categoria mudou. Envie o lançamento novamente.'
+    : 'Este rascunho expirou ou não está disponível. Envie a movimentação novamente.';
 
   await Promise.allSettled([
     telegramRequest('answerCallbackQuery', { callback_query_id: callback.id, text: notice }),
@@ -136,7 +141,7 @@ async function handleMessage(db: Database, message: TelegramMessage) {
     return;
   }
   if (text.length > 1500) {
-    await sendMessage(chatId, 'Envie uma despesa por vez, em até 1.500 caracteres.');
+    await sendMessage(chatId, 'Envie uma movimentação por vez, em até 1.500 caracteres.');
     return;
   }
 
@@ -153,40 +158,64 @@ async function handleMessage(db: Database, message: TelegramMessage) {
     .lt('created_at', new Date(Date.now() - 48 * 60 * 60 * 1000).toISOString());
   if (cleanupError) console.warn('Telegram draft cleanup failed');
   const replyId = message.reply_to_message?.message_id;
+  const today = saoPauloDate(new Date(message.date * 1000));
+  let referenceDate = today;
   let previous;
   if (Number.isSafeInteger(replyId)) {
     const { data: prompt, error } = await db.from('telegram_drafts').select('input, summary, expires_at')
       .eq('link_id', link.id).eq('status', 'clarify').eq('prompt_message_id', replyId).maybeSingle();
     if (error) throw new TelegramDatabaseError('load_clarification', error);
     if (prompt && Date.parse(prompt.expires_at) <= Date.now()) {
-      await sendMessage(chatId, 'Esse pedido de esclarecimento expirou. Envie a despesa novamente com todos os dados.');
+      await sendMessage(chatId, 'Esse pedido de esclarecimento expirou. Envie a movimentação novamente com todos os dados.');
       return;
     }
     if (prompt?.input && prompt.summary) {
-      previous = { input: readExpenseExtraction(prompt.input), question: prompt.summary };
+      const { reference_date: originalDate, ...input } = prompt.input;
+      previous = { input: readTelegramExtraction(input, true), question: prompt.summary };
+      referenceDate = originalDate ?? today;
     }
   }
 
-  const today = saoPauloDate(new Date(message.date * 1000));
-  let extracted;
+  const { data: categories, error: categoryError } = await db.from('categories')
+    .select('id, name, type').eq('user_id', link.user_id).order('name');
+  if (categoryError) throw new TelegramDatabaseError('load_categories', categoryError);
+  let extracted: TelegramExtraction;
   try {
-    extracted = await extractExpense(text, today, previous);
+    const categoryReply = previous?.question.startsWith('Qual é a categoria?')
+      ? resolveCategoryReply(previous.input, text, categories) : undefined;
+    extracted = categoryReply ?? await extractTelegramEntry(text, today, previous, categories);
   } catch {
     await sendMessage(chatId, 'O Gemini não conseguiu interpretar a mensagem agora. Tente enviar novamente em instantes.');
     return;
   }
+  if (extracted.intent !== 'invoice_payment' &&
+    /\b(?:adiant\w*|antecip\w*|quit\w*|paguei|pago|pagamento)\b[^\n.!?]{0,65}\b(?:a|da|de|na)\s+fatura\b/i.test(text) &&
+    !/\bparcela\b/i.test(text)) {
+    extracted = { ...extracted, intent: 'invoice_payment', status: null, question: null };
+  }
   let cards: PaymentCard[] = [];
-  if (extracted.card_name?.trim()) {
+  if (extracted.intent === 'invoice_payment' || ((extracted.intent === 'expense' || extracted.intent === 'income') &&
+    (extracted.card_name?.trim() || extracted.method === 'credit_card' || extracted.method === 'debit_card'))) {
     const { data, error } = await db.from('cards')
       .select('id, name, modality, color, closing_day, due_day, credit_limit').eq('user_id', link.user_id);
     if (error) throw new TelegramDatabaseError('load_cards', error);
     cards = data;
   }
-  const draft = prepareExpense(extracted, cards, today);
+  let invoices: OpenTelegramInvoice[] = [];
+  if (extracted.intent === 'invoice_payment' && extracted.status === 'paid' && extracted.card_name?.trim()) {
+    const { data, error } = await db.rpc('list_telegram_open_invoices', { link_id: link.id, sender: chatId });
+    if (error) throw new TelegramDatabaseError('load_invoices', error);
+    invoices = (data as OpenTelegramInvoice[]).map(item => ({ ...item, outstanding: Number(item.outstanding) }));
+  }
+  const draft = extracted.intent === 'invoice_payment'
+    ? prepareInvoicePayment(extracted, cards, invoices, today, referenceDate)
+    : prepareTelegramTransaction(extracted, cards, today, categories, referenceDate);
   const { error: insertError } = await db.from('telegram_drafts').upsert({
     link_id: link.id, message_id: message.message_id, status: draft.status, summary: draft.summary,
-    input: draft.status === 'clarify' ? extracted : null,
-    transactions: draft.status === 'ready' ? draft.transactions : null
+    input: draft.status === 'clarify' ? { ...extracted, reference_date: referenceDate } : null,
+    entry_kind: extracted.intent === 'income' || extracted.intent === 'invoice_payment' ? extracted.intent : 'expense',
+    transactions: 'transactions' in draft ? draft.transactions : null,
+    invoice_payment: 'invoicePayment' in draft ? draft.invoicePayment : null
   }, { onConflict: 'link_id,message_id', ignoreDuplicates: true });
   if (insertError?.code === '23503') return; // The account revoked this link while Gemini was processing.
   if (insertError) throw new TelegramDatabaseError('save_draft', insertError);

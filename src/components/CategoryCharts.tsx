@@ -19,13 +19,15 @@ interface CategoryChartsProps {
   categories: Category[];
   summary: MonthlySummary;
   darkMode: boolean;
+  hasInvoicePayments: boolean;
 }
 
 export default function CategoryCharts({
   transactions,
   categories,
   summary,
-  darkMode
+  darkMode,
+  hasInvoicePayments
 }: CategoryChartsProps) {
   const expenseBreakdown = React.useMemo(
     () => calculateCategoryBreakdown(transactions, categories, 'expense'),
@@ -134,7 +136,7 @@ export default function CategoryCharts({
                   Saídas e Contas por Categoria
                 </span>
                 <p className="m-0 text-xs text-color-secondary">
-                  Soma de saídas pagas + contas a pagar do mês
+                  Compras e outras despesas do mês
                 </p>
               </div>
             </div>
@@ -180,10 +182,12 @@ export default function CategoryCharts({
                         color={item.color}
                         style={{ height: '6px' }}
                       />
-                      <div className="flex justify-content-between text-xs text-color-secondary mt-1">
-                        <span>Pago: {formatBRL(item.paidAmount)}</span>
-                        <span>Pendente: {formatBRL(item.pendingAmount)}</span>
-                      </div>
+                      {!hasInvoicePayments && (
+                        <div className="flex justify-content-between text-xs text-color-secondary mt-1">
+                          <span>Pago: {formatBRL(item.paidAmount)}</span>
+                          <span>Pendente: {formatBRL(item.pendingAmount)}</span>
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
