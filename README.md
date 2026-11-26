@@ -46,7 +46,7 @@ Ao abrir a nova versão na mesma origem, o navegador remove os antigos dados fin
 
 ## Ativando o Telegram com Gemini
 
-1. Aplique [supabase/telegram.sql](./supabase/telegram.sql) no SQL Editor do Supabase depois de configurar o esquema principal.
+1. Depois de configurar o esquema principal e os pagamentos de fatura, aplique [supabase/telegram.sql](./supabase/telegram.sql) e [supabase/telegram-finance.sql](./supabase/telegram-finance.sql), nessa ordem. Em uma instalação com o Telegram já configurado, aplique `telegram-finance.sql` antes de publicar o webhook atualizado.
 2. No ambiente do servidor, configure `TELEGRAM_BOT_TOKEN` (do BotFather), `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY` e `TELEGRAM_WEBHOOK_SECRET`. Gere um segredo exclusivo para o webhook com `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. `GEMINI_MODEL` é opcional e usa `gemini-3.1-flash-lite` por padrão. Essas variáveis são privadas. Para usar o plano gratuito do Gemini, use uma chave de um projeto sem faturamento ativo e com cota disponível para o modelo.
 3. Publique a aplicação com essas variáveis. Na Vercel, copie o **domínio público de produção** em **Settings → Domains**. Use um domínio que abra sem login da Vercel. Com o mesmo token do bot e o mesmo segredo do webhook disponíveis no terminal, rode o comando abaixo com Node.js 20.6 ou mais recente e substitua o endereço pelo domínio do seu projeto:
 
@@ -58,7 +58,9 @@ Ao abrir a nova versão na mesma origem, o navegador remove os antigos dados fin
 4. No Economizaê, vá a **Telegram → Vincular Telegram → Abrir bot no Telegram**. Toque em **Iniciar** no bot e volte ao site para escolher **Verificar vínculo**.
 5. Envie `-25 corte de cabelo`, confira o resumo e toque em **Confirmar**. O painel mostra o lançamento ao voltar à aba ou atualizar a página. Para registrar só a parcela atual e as seguintes, envie uma mensagem como `R$ 120 por parcela da geladeira, parcela 3 de 10 no Nubank, vence em 10/12 e ainda não paguei`.
 
-O bot atende em conversas individuais vinculadas e pede confirmação antes de qualquer lançamento. **Desvincular Telegram** invalida os rascunhos daquele chat. Mensagens financeiras são processadas pelo Gemini, e o Google pode usar o texto para melhorar seus produtos no plano gratuito.
+O bot atende em conversas individuais vinculadas e pede confirmação antes de qualquer lançamento. **Desvincular Telegram** invalida os rascunhos daquele chat. O Gemini processa as mensagens financeiras e os nomes das categorias cadastradas. No plano gratuito, o Google pode usar o texto para melhorar seus produtos.
+
+O bot registra despesas, receitas recebidas ou a receber e pagamentos parciais ou integrais de faturas. Exemplos de mensagens são “Recebi R$ 300 por um freela” e “Adiantei R$ 200 da fatura do Nubank ontem”. Responda à mensagem com a pergunta para continuar o mesmo lançamento. Quando o bot perguntar pela categoria, você também pode responder “sem categoria”.
 
 Se o bot ficar em silêncio, consulte o endereço registrado e o último erro de entrega. Esse comando só precisa do `TELEGRAM_BOT_TOKEN` local e não altera o webhook:
 
