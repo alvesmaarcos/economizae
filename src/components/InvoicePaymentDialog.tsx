@@ -127,7 +127,7 @@ export default function InvoicePaymentDialog({
           </>
         )}
         {error && <Message severity="error" text={error} />}
-        <div className="flex justify-content-end gap-2">
+        <div className="dialog-actions">
           <Button type="button" label="Cancelar" text disabled={saving} onClick={onHide} />
           <Button type="submit" label="Registrar pagamento" loading={saving} />
         </div>

@@ -98,7 +98,7 @@ export default function BalanceAdjustmentDialog({
           />
         </div>
         {error && <Message severity="error" text={error} />}
-        <div className="flex justify-content-end gap-2">
+        <div className="dialog-actions">
           <Button type="button" label="Cancelar" text onClick={onHide} disabled={saving} />
           <Button type="submit" label="Salvar saldo" loading={saving} />
         </div>

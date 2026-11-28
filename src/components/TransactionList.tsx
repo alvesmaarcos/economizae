@@ -1,14 +1,9 @@
 'use client';
 
 import React from 'react';
-import { Card } from 'primereact/card';
-import { DataTable } from 'primereact/datatable';
-import { Column } from 'primereact/column';
-import { SelectButton } from 'primereact/selectbutton';
+import { Paginator } from 'primereact/paginator';
 import { Dropdown } from 'primereact/dropdown';
 import { InputText } from 'primereact/inputtext';
-import { Tag } from 'primereact/tag';
-import { Button } from 'primereact/button';
 import {
   Category,
   DashboardTransaction,
@@ -40,16 +35,18 @@ interface TransactionListProps {
   onDeleteRequest: (tx: Transaction) => void;
 }
 
-const TAB_OPTIONS: {
-  label: string;
-  value: TransactionTabFilter;
-  icon: string;
-}[] = [
-  { label: 'Todos', value: 'all', icon: 'pi pi-list' },
-  { label: 'Entradas', value: 'income', icon: 'pi pi-arrow-up-right' },
-  { label: 'Saídas Pagas', value: 'expense_paid', icon: 'pi pi-check-circle' },
-  { label: 'Contas a Pagar', value: 'bills_to_pay', icon: 'pi pi-clock' }
+const TAB_OPTIONS: { label: string; value: TransactionTabFilter }[] = [
+  { label: 'Todos', value: 'all' },
+  { label: 'Entradas', value: 'income' },
+  { label: 'Saídas pagas', value: 'expense_paid' },
+  { label: 'A pagar', value: 'bills_to_pay' }
 ];
+const SORT_OPTIONS = {
+  due_date: 'Vencimento',
+  description: 'Descrição',
+  status: 'Situação',
+  amount: 'Valor'
+};
 
 export default function TransactionList({
   transactions,
@@ -61,6 +58,10 @@ export default function TransactionList({
   onEdit,
   onDeleteRequest
 }: TransactionListProps) {
+  const [first, setFirst] = React.useState(0);
+  const [rows, setRows] = React.useState(10);
+  const [sortField, setSortField] = React.useState<keyof typeof SORT_OPTIONS>('due_date');
+  const [descending, setDescending] = React.useState(false);
   const [searchQuery, setSearchQuery] = React.useState('');
   const [selectedCategoryId, setSelectedCategoryId] = React.useState<
     string | null
@@ -86,8 +87,7 @@ export default function TransactionList({
   const paymentOptions = React.useMemo(() => {
     return Object.entries(PAYMENT_METHOD_LABELS).map(([key, val]) => ({
       label: val.label,
-      value: key as PaymentMethod,
-      icon: val.icon
+      value: key as PaymentMethod
     }));
   }, []);
 
@@ -151,341 +151,155 @@ export default function TransactionList({
     cardMap
   ]);
 
-  const dateBodyTemplate = (tx: DashboardTransaction) => {
-    const hasDifferentPurchaseDate =
-      tx.purchase_date && tx.purchase_date !== tx.due_date;
+  const sortedTransactions = React.useMemo(() => {
+    return [...filteredTransactions].sort((a, b) => {
+      const order = sortField === 'amount'
+        ? Number(a.amount) - Number(b.amount)
+        : a[sortField].localeCompare(b[sortField], 'pt-BR');
+      return descending ? -order : order;
+    });
+  }, [filteredTransactions, sortField, descending]);
 
-    return (
-      <div className="flex flex-column">
-        <span className="font-semibold text-sm">
-          <i className="pi pi-calendar text-color-secondary mr-1 text-xs" />
-          {formatDateBR(tx.due_date)}
-        </span>
-        {hasDifferentPurchaseDate && (
-          <span className="text-xs text-color-secondary">
-            Compra: {formatDateBR(tx.purchase_date)}
-          </span>
-        )}
-        {tx.paid_at && tx.status === 'paid' && tx.invoiceEntry !== 'payment' && (
-          <span className="text-xs text-green-600">
-            Baixa: {formatDateBR(tx.paid_at)}
-          </span>
-        )}
-      </div>
-    );
-  };
-
-  const descriptionBodyTemplate = (tx: Transaction) => (
-    <div>
-      <div className="flex align-items-center flex-wrap gap-2">
-        <span className="font-semibold">{tx.description}</span>
-        {tx.recurrence_type === 'installment' && tx.installment_total && (
-          <Tag
-            value={`${tx.installment_current}/${tx.installment_total}`}
-            severity="info"
-            icon="pi pi-calendar-plus"
-            className="text-xs"
-          />
-        )}
-        {tx.recurrence_type === 'fixed' && (
-          <Tag
-            value="Fixa"
-            severity="secondary"
-            icon="pi pi-sync"
-            className="text-xs"
-          />
-        )}
-      </div>
-      {tx.notes && (
-        <p className="m-0 text-xs text-color-secondary mt-1">{tx.notes}</p>
-      )}
-    </div>
-  );
-
-  const categoryBodyTemplate = (tx: Transaction) => {
-    const cat = tx.category_id ? categoryMap.get(tx.category_id) : null;
-    if (!cat) {
-      return (
-        <span className="text-xs text-color-secondary">
-          <i className="pi pi-tag mr-1" />
-          Sem Categoria
-        </span>
-      );
-    }
-    return (
-      <div className="flex align-items-center gap-2">
-        <span
-          className="inline-flex align-items-center justify-content-center border-round"
-          style={{
-            width: '1.75rem',
-            height: '1.75rem',
-            backgroundColor: `${cat.color}22`,
-            color: cat.color
-          }}
-        >
-          <i className={`pi ${cat.icon} text-xs`} />
-        </span>
-        <span className="text-sm font-medium">{cat.name}</span>
-      </div>
-    );
-  };
-
-  const paymentBodyTemplate = (tx: Transaction) => {
-    if (!tx.payment_method) {
-      return <span className="text-xs text-color-secondary">-</span>;
-    }
-    const meta = PAYMENT_METHOD_LABELS[tx.payment_method];
-    const txCard = tx.card_id ? cardMap.get(tx.card_id) : null;
-
-    return (
-      <div className="flex flex-column gap-1">
-        <span className="text-xs font-medium flex align-items-center gap-1">
-          <i className={`pi ${meta.icon} text-color-secondary`} />
-          {meta.label}
-        </span>
-        {txCard && (
-          <div>
-            <span
-              className="inline-flex align-items-center gap-1 px-2 py-1 border-round text-xs font-semibold text-white"
-              style={{ backgroundColor: txCard.color }}
-            >
-              <i className="pi pi-credit-card text-xs" />
-              {txCard.name}
-            </span>
-          </div>
-        )}
-      </div>
-    );
-  };
-
-  const statusBodyTemplate = (tx: DashboardTransaction) => {
-    if (tx.invoiceEntry === 'purchase') {
-      return <Tag value="Na fatura" severity="info" className="text-xs" />;
-    }
-    const info = getDueStatus(tx);
-    return (
-      <Tag
-        value={info.label}
-        severity={info.severity}
-        icon={`pi ${info.icon}`}
-        className="text-xs"
-      />
-    );
-  };
-
-  const amountBodyTemplate = (tx: Transaction) => {
-    const isIncome = tx.type === 'income';
-    return (
-      <span
-        className={`font-bold text-base ${
-          isIncome
-            ? 'text-green-500'
-            : tx.status === 'pending'
-              ? 'text-orange-500'
-              : 'text-color'
-        }`}
-      >
-        {isIncome ? '+ ' : '- '}
-        {formatBRL(tx.amount)}
-      </span>
-    );
-  };
-
-  const actionsBodyTemplate = (tx: DashboardTransaction) => {
-    if (tx.invoiceEntry === 'payment' || tx.invoiceEntry === 'balance') {
-      return <span className="text-xs text-color-secondary">Painel da fatura</span>;
-    }
-    const isPaid = tx.status === 'paid';
-    const toggleLabel =
-      tx.type === 'income'
-        ? isPaid
-          ? 'Marcar como A Receber'
-          : 'Confirmar Recebimento'
-        : isPaid
-          ? 'Voltar para Conta a Pagar'
-          : 'Pagar Conta';
-
-    return (
-      <div className="flex align-items-center justify-content-end gap-1">
-        {tx.invoiceEntry !== 'purchase' && (
-          <Button
-            icon={isPaid ? 'pi pi-undo' : 'pi pi-check'}
-            rounded
-            outlined={isPaid}
-            severity={isPaid ? 'secondary' : 'success'}
-            size="small"
-            onClick={() => onToggleStatus(tx)}
-            tooltip={toggleLabel}
-            tooltipOptions={{ position: 'top' }}
-            aria-label={toggleLabel}
-          />
-        )}
-        <Button
-          icon="pi pi-pencil"
-          rounded
-          text
-          severity="info"
-          size="small"
-          onClick={() => onEdit(tx)}
-          tooltip="Editar"
-          tooltipOptions={{ position: 'top' }}
-          aria-label="Editar"
-        />
-        <Button
-          icon="pi pi-trash"
-          rounded
-          text
-          severity="danger"
-          size="small"
-          onClick={() => onDeleteRequest(tx)}
-          tooltip="Excluir"
-          tooltipOptions={{ position: 'top' }}
-          aria-label="Excluir"
-        />
-      </div>
-    );
-  };
-
-  const header = (
-    <div className="flex flex-column gap-3">
-      <div className="flex flex-wrap align-items-center justify-content-between gap-2">
-        <div className="flex align-items-center gap-2">
-          <i className="pi pi-list text-primary text-xl" />
-          <div>
-            <span className="text-lg font-bold">Lançamentos do Mês</span>
-            <p className="m-0 text-xs text-color-secondary">
-              Extrato unificado de Entradas, Saídas Pagas, Cartões e Contas a
-              Pagar
-            </p>
-          </div>
-        </div>
-
-        <SelectButton
-          value={activeTab}
-          options={TAB_OPTIONS}
-          onChange={(e) => {
-            if (e.value) onTabChange(e.value);
-          }}
-          itemTemplate={(option) => (
-            <div className="flex align-items-center gap-2 px-1">
-              <i className={option.icon} />
-              <span className="text-xs font-semibold">{option.label}</span>
-            </div>
-          )}
-        />
-      </div>
-
-      <div className="grid">
-        <div className="col-12 md:col-4">
-          <span className="p-input-icon-left w-full">
-            <i className="pi pi-search" />
-            <InputText
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Buscar descrição, cartão ou nota..."
-              className="w-full p-inputtext-sm"
-            />
-          </span>
-        </div>
-        <div className="col-12 sm:col-4 md:col-3">
-          <Dropdown
-            value={selectedCategoryId}
-            options={categories}
-            optionLabel="name"
-            optionValue="id"
-            onChange={(e) => setSelectedCategoryId(e.value)}
-            placeholder="Todas as Categorias"
-            showClear
-            className="w-full p-inputtext-sm"
-          />
-        </div>
-        <div className="col-12 sm:col-4 md:col-3">
-          <Dropdown
-            value={selectedPaymentMethod}
-            options={paymentOptions}
-            onChange={(e) => setSelectedPaymentMethod(e.value)}
-            placeholder="Forma de Pagamento"
-            showClear
-            className="w-full p-inputtext-sm"
-          />
-        </div>
-        <div className="col-12 sm:col-4 md:col-2">
-          <Dropdown
-            value={selectedCardId}
-            options={cards}
-            optionLabel="name"
-            optionValue="id"
-            onChange={(e) => setSelectedCardId(e.value)}
-            placeholder="Cartão"
-            showClear
-            className="w-full p-inputtext-sm"
-          />
-        </div>
-      </div>
-    </div>
-  );
+  const pageStart = Math.min(first, Math.max(0, Math.ceil(sortedTransactions.length / rows) - 1) * rows);
 
   return (
-    <Card className="shadow-1 border-round-xl mb-5">
-      <DataTable
-        value={filteredTransactions}
-        header={header}
-        paginator
-        rows={10}
-        rowsPerPageOptions={[5, 10, 25, 50]}
-        emptyMessage="Nenhum lançamento encontrado com os filtros selecionados."
-        responsiveLayout="scroll"
-        stripedRows
-        sortField="due_date"
-        sortOrder={1}
-        size="small"
-      >
-        <Column
-          field="due_date"
-          header="Vencimento / Compra"
-          body={dateBodyTemplate}
-          sortable
-          style={{ minWidth: '150px' }}
-        />
-        <Column
-          field="description"
-          header="Descrição"
-          body={descriptionBodyTemplate}
-          sortable
-          style={{ minWidth: '220px' }}
-        />
-        <Column
-          field="category_id"
-          header="Categoria"
-          body={categoryBodyTemplate}
-          style={{ minWidth: '170px' }}
-        />
-        <Column
-          field="payment_method"
-          header="Meio / Cartão"
-          body={paymentBodyTemplate}
-          style={{ minWidth: '160px' }}
-        />
-        <Column
-          field="status"
-          header="Situação"
-          body={statusBodyTemplate}
-          sortable
-          style={{ minWidth: '150px' }}
-        />
-        <Column
-          field="amount"
-          header="Valor"
-          body={amountBodyTemplate}
-          sortable
-          style={{ minWidth: '130px' }}
-        />
-        <Column
-          header="Ações"
-          body={actionsBodyTemplate}
-          style={{ minWidth: '140px', textAlign: 'right' }}
-        />
-      </DataTable>
-    </Card>
+    <section className="ledger-panel" aria-labelledby="transactions-title">
+      <div className="ledger-controls">
+        <div className="ledger-heading">
+          <h2 id="transactions-title" className="sr-only">Lançamentos</h2>
+          <div className="ledger-types" role="group" aria-label="Tipo de lançamento">
+            {TAB_OPTIONS.map(({ label, value }) => (
+              <button type="button" key={value} aria-pressed={activeTab === value}
+                onClick={() => { onTabChange(value); setFirst(0); }}>
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="ledger-search">
+          <span className="p-input-icon-left">
+            <i className="pi pi-search" aria-hidden="true" />
+            <InputText value={searchQuery} aria-label="Buscar lançamentos" type="search"
+              placeholder="Buscar" className="w-full"
+              onChange={(event) => { setSearchQuery(event.target.value); setFirst(0); }} />
+          </span>
+          <details className="ledger-filters">
+            <summary>
+              <i className="pi pi-sliders-h" aria-hidden="true" />
+              Filtros{(selectedCategoryId || selectedPaymentMethod || selectedCardId) && ' ativos'}
+            </summary>
+            <div className="ledger-filter-fields">
+              <Dropdown value={selectedCategoryId} options={categories} optionLabel="name" optionValue="id"
+                aria-label="Categoria" placeholder="Categoria" showClear
+                onChange={(event) => { setSelectedCategoryId(event.value); setFirst(0); }} />
+              <Dropdown value={selectedPaymentMethod} options={paymentOptions}
+                aria-label="Forma de pagamento" placeholder="Forma de pagamento" showClear
+                onChange={(event) => { setSelectedPaymentMethod(event.value); setFirst(0); }} />
+              <Dropdown value={selectedCardId} options={cards} optionLabel="name" optionValue="id"
+                aria-label="Cartão" placeholder="Cartão" showClear
+                onChange={(event) => { setSelectedCardId(event.value); setFirst(0); }} />
+              <div className="ledger-sort">
+                <select aria-label="Ordenar lançamentos por" value={sortField} onChange={(event) => {
+                  setSortField(event.target.value as keyof typeof SORT_OPTIONS);
+                  setFirst(0);
+                }}>
+                  {Object.entries(SORT_OPTIONS).map(([value, label]) => (
+                    <option key={value} value={value}>{label}</option>
+                  ))}
+                </select>
+                <button type="button" className="app-icon-button" aria-label="Ordem decrescente"
+                  aria-pressed={descending} onClick={() => { setDescending(!descending); setFirst(0); }}>
+                  <i className={descending ? 'pi pi-sort-amount-down' : 'pi pi-sort-amount-up-alt'} aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      {sortedTransactions.length === 0 ? (
+        <p className="empty-state">{transactions.length === 0 ? 'Nenhum lançamento neste mês.' : 'Nenhum lançamento com esses filtros.'}</p>
+      ) : (
+        <ul className="ledger-list">
+          {sortedTransactions.slice(pageStart, pageStart + rows).map((tx) => {
+            const category = tx.category_id ? categoryMap.get(tx.category_id) : undefined;
+            const card = tx.card_id ? cardMap.get(tx.card_id) : undefined;
+            const payment = tx.payment_method ? PAYMENT_METHOD_LABELS[tx.payment_method].label : null;
+            const purchaseDate = tx.purchase_date !== tx.due_date ? tx.purchase_date : null;
+            const paidDate = tx.status === 'paid' && tx.invoiceEntry !== 'payment' ? tx.paid_at : null;
+            const status = getDueStatus(tx);
+            const isInvoiceEntry = tx.invoiceEntry === 'payment' || tx.invoiceEntry === 'balance';
+            const isIncome = tx.type === 'income';
+            const isPaid = tx.status === 'paid';
+            const toggleLabel = isPaid
+              ? (isIncome ? 'Marcar como a receber' : 'Marcar como a pagar')
+              : (isIncome ? 'Confirmar recebimento' : 'Pagar conta');
+
+            return (
+              <li className="ledger-row" key={tx.id}>
+                <div className="ledger-row-main">
+                  <div className="ledger-description">
+                    {tx.description}
+                    {tx.recurrence_type === 'installment' && tx.installment_total && (
+                      <small>{tx.installment_current}/{tx.installment_total}</small>
+                    )}
+                    {tx.recurrence_type === 'fixed' && <small>Fixa</small>}
+                  </div>
+                  <span className="ledger-meta">
+                    <time dateTime={tx.due_date}>{formatDateBR(tx.due_date)}</time>
+                    {category && ` · ${category.name}`}
+                    {card && ` · ${card.name}`}
+                  </span>
+                  {(payment || purchaseDate || paidDate || tx.notes) && (
+                    <details className="ledger-details">
+                      <summary>Detalhes</summary>
+                      <div className="ledger-meta">
+                        {payment && <div>{payment}</div>}
+                        {purchaseDate && <div>Compra em {formatDateBR(purchaseDate)}</div>}
+                        {paidDate && <div>Baixa em {formatDateBR(paidDate)}</div>}
+                        {tx.notes && <div>{tx.notes}</div>}
+                      </div>
+                    </details>
+                  )}
+                </div>
+                <div className="ledger-row-total">
+                  <strong className={isIncome ? 'amount-income' : undefined}>
+                    {isIncome ? '+' : '−'} {formatBRL(tx.amount)}
+                  </strong>
+                  <span className={tx.invoiceEntry !== 'purchase' && status.severity === 'danger' ? 'metric-warning' : 'ledger-meta'}>
+                    {tx.invoiceEntry === 'purchase' ? 'Na fatura' : status.label}
+                  </span>
+                </div>
+                {!isInvoiceEntry && (
+                  <div className="ledger-row-actions">
+                    {tx.invoiceEntry !== 'purchase' && (
+                      <button type="button" className="app-icon-button" aria-label={toggleLabel} title={toggleLabel}
+                        onClick={() => onToggleStatus(tx)}>
+                        <i className={isPaid ? 'pi pi-undo' : 'pi pi-check'} aria-hidden="true" />
+                      </button>
+                    )}
+                    <button type="button" className="app-icon-button" aria-label={`Editar ${tx.description}`}
+                      title="Editar" onClick={() => onEdit(tx)}>
+                      <i className="pi pi-pencil" aria-hidden="true" />
+                    </button>
+                    <button type="button" className="app-icon-button" aria-label={`Excluir ${tx.description}`}
+                      title="Excluir" onClick={() => onDeleteRequest(tx)}>
+                      <i className="pi pi-trash" aria-hidden="true" />
+                    </button>
+                  </div>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {sortedTransactions.length > 5 && (
+        <Paginator first={pageStart} rows={rows} totalRecords={sortedTransactions.length}
+          rowsPerPageOptions={[5, 10, 25, 50]}
+          template="PrevPageLink CurrentPageReport NextPageLink RowsPerPageDropdown"
+          currentPageReportTemplate="{first}–{last} de {totalRecords}"
+          onPageChange={(event) => { setFirst(event.first); setRows(event.rows); }} />
+      )}
+    </section>
   );
 }

@@ -472,7 +472,7 @@ export default function TransactionModal({
         ];
 
   const footer = (
-    <div className="flex justify-content-end gap-2">
+    <div className="dialog-actions">
       <Button
         label="Cancelar"
         icon="pi pi-times"
@@ -483,7 +483,7 @@ export default function TransactionModal({
       />
       <Button
         label={
-          editingTransaction ? 'Salvar Alterações' : 'Confirmar Lançamento'
+          editingTransaction ? 'Salvar alterações' : 'Salvar lançamento'
         }
         icon="pi pi-check"
         severity="success"
@@ -495,16 +495,8 @@ export default function TransactionModal({
 
   return (
     <Dialog
-      header={
-        <div className="flex align-items-center gap-2">
-          <i className="pi pi-plus-circle text-primary text-xl" />
-          <span>
-            {editingTransaction
-              ? 'Editar Lançamento'
-              : 'Novo Lançamento Financeiro'}
-          </span>
-        </div>
-      }
+      header={editingTransaction ? 'Editar lançamento' : 'Novo lançamento'}
+      className="transaction-dialog"
       visible={visible}
       onHide={onHide}
       footer={footer}
@@ -523,7 +515,7 @@ export default function TransactionModal({
         {/* Seletor rápido de tipo de fluxo */}
         <div>
           <label className="block text-xs font-semibold text-color-secondary mb-2">
-            O QUE VOCÊ DESEJA REGISTRAR?
+            Tipo de lançamento
           </label>
           <SelectButton
             value={flowMode}
@@ -636,16 +628,16 @@ export default function TransactionModal({
                 : 'var(--surface-border)'
             }}
           >
-            <div className="flex align-items-center justify-content-between mb-2">
+            <div className="flex flex-wrap align-items-center justify-content-between gap-2 mb-2">
               <label className="text-xs font-bold flex align-items-center gap-2">
                 <i className="pi pi-credit-card text-primary" />
                 <span>
-                  EM QUAL CARTÃO ({paymentMethod === 'credit_card' ? 'CRÉDITO' : 'DÉBITO'}) FOI REALIZADO O PAGAMENTO? *
+                  Cartão de {paymentMethod === 'credit_card' ? 'crédito' : 'débito'} *
                 </span>
               </label>
               <Button
                 type="button"
-                label="Gerenciar / + Cartão"
+                label="Gerenciar cartões"
                 icon="pi pi-cog"
                 link
                 size="small"
