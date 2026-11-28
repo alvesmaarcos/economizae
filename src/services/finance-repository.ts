@@ -1,8 +1,10 @@
 import {
   Category,
+  CardInvoicePayment,
   CreateTransactionInput,
   DEFAULT_CARDS,
   DEFAULT_CATEGORIES,
+  InvoicePaymentInput,
   PaymentCard,
   Transaction,
   TransactionStatus
@@ -360,29 +362,40 @@ export function createFinanceRepository(supabase: SupabaseClient, userId: string
       });
     },
 
-    /**
-     * Dá baixa em todas as compras pendentes de uma fatura de Cartão de Crédito no mês selecionado
-     */
-    async payCardInvoice(
-      cardId: string,
-      competenceMonth: string
-    ): Promise<number> {
-      const todayISO = toISODateString(new Date());
+    async listInvoicePayments(competenceMonth: string): Promise<CardInvoicePayment[]> {
       const { data, error } = await supabase
-        .from('transactions')
-        .update({
-          status: 'paid',
-          paid_at: todayISO
-        })
+        .from('card_invoice_payments')
+        .select('id, card_id, competence_month, amount, paid_at')
         .eq('user_id', userId)
         .eq('competence_month', competenceMonth)
-        .eq('card_id', cardId)
-        .eq('payment_method', 'credit_card')
-        .eq('status', 'pending')
-        .select('id');
-
+        .order('paid_at', { ascending: false })
+        .order('id');
       if (error) throw new Error(error.message);
-      return data ? data.length : 0;
+      return data.map((row) => ({ ...row, amount: Number(row.amount) }));
+    },
+
+    async getCardCreditUsage(): Promise<Map<string, number>> {
+      const { data, error } = await supabase.rpc('get_card_credit_usage');
+      if (error) throw new Error(error.message);
+      const rows = data as { card_id: string; committed_amount: number | string }[];
+      return new Map(rows.map((row) => [row.card_id, Number(row.committed_amount)]));
+    },
+
+    async recordInvoicePayment(payment: InvoicePaymentInput): Promise<void> {
+      const { error } = await supabase.rpc('record_card_invoice_payment', {
+        payment_id: payment.id,
+        target_card: payment.card_id,
+        target_month: payment.competence_month,
+        payment_amount: payment.amount,
+        payment_date: payment.paid_at,
+        settle_full: payment.settleFull
+      });
+      if (error) throw new Error(error.message);
+    },
+
+    async undoInvoicePayment(paymentId: string): Promise<void> {
+      const { error } = await supabase.rpc('undo_card_invoice_payment', { payment_id: paymentId });
+      if (error) throw new Error(error.message);
     },
 
     /**

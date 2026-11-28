@@ -1,16 +1,13 @@
 'use client';
 
 import React from 'react';
-import { Toolbar } from 'primereact/toolbar';
-import { Button } from 'primereact/button';
 import { Calendar } from 'primereact/calendar';
-import '@/lib/primereact-locale';
-import { CreateTransactionInput } from '@/types/finance';
+import { Menu } from 'primereact/menu';
 
 interface HeaderProps {
   selectedMonthDate: Date;
   onMonthChange: (newDate: Date) => void;
-  onOpenNewTransaction: (preset?: Partial<CreateTransactionInput>) => void;
+  onOpenNewTransaction: () => void;
   onOpenCards: () => void;
   onOpenCategories: () => void;
   onOpenTelegram: () => void;
@@ -34,185 +31,87 @@ export default function Header({
   signingOut,
   userEmail
 }: HeaderProps) {
-  const handlePrevMonth = () => {
-    const prev = new Date(
-      selectedMonthDate.getFullYear(),
-      selectedMonthDate.getMonth() - 1,
-      1,
-      12,
-      0,
-      0
-    );
-    onMonthChange(prev);
-  };
+  const menuRef = React.useRef<Menu>(null);
+  const [menuOpen, setMenuOpen] = React.useState(false);
+  const now = new Date();
+  const isCurrentMonth = now.getFullYear() === selectedMonthDate.getFullYear()
+    && now.getMonth() === selectedMonthDate.getMonth();
+  const options = [
+    {
+      label: userEmail ?? 'Minha conta',
+      items: [
+        { label: 'Meus cartões', icon: 'pi pi-credit-card', command: onOpenCards },
+        { label: 'Categorias', icon: 'pi pi-tags', command: onOpenCategories },
+        { label: 'Telegram', icon: 'pi pi-send', command: onOpenTelegram },
+        { label: darkMode ? 'Tema claro' : 'Tema escuro', icon: darkMode ? 'pi pi-sun' : 'pi pi-moon', command: onToggleDarkMode },
+        { label: 'Sair', icon: 'pi pi-sign-out', command: onSignOut, disabled: signingOut }
+      ]
+    }
+  ];
 
-  const handleNextMonth = () => {
-    const next = new Date(
-      selectedMonthDate.getFullYear(),
-      selectedMonthDate.getMonth() + 1,
-      1,
-      12,
-      0,
-      0
-    );
-    onMonthChange(next);
-  };
-
-  const handleCurrentMonth = () => {
-    const now = new Date();
-    onMonthChange(new Date(now.getFullYear(), now.getMonth(), 1, 12, 0, 0));
-  };
-
-  const startContent = (
-    <div className="flex align-items-center gap-3">
-      <div
-        className="flex align-items-center justify-content-center border-round-xl shadow-2"
-        style={{
-          width: '2.75rem',
-          height: '2.75rem',
-          background: 'linear-gradient(135deg, #2563EB 0%, #10B981 100%)',
-          color: '#ffffff'
-        }}
-      >
-        <i className="pi pi-wallet text-xl" />
-      </div>
-      <div>
-        <span className="text-xl font-bold tracking-tight">Economizaê</span>
-        <p className="m-0 text-xs text-color-secondary">
-          {userEmail
-            ? `Conectado como ${userEmail}`
-            : 'Controle de Entradas, Saídas, Cartões e Contas a Pagar'}
-        </p>
-      </div>
-    </div>
-  );
-
-  const centerContent = (
-    <div className="flex align-items-center gap-2 surface-ground p-1 border-round-lg border-1 surface-border">
-      <Button
-        icon="pi pi-chevron-left"
-        rounded
-        text
-        size="small"
-        onClick={handlePrevMonth}
-        aria-label="Mês anterior"
-        tooltip="Mês anterior"
-        tooltipOptions={{ position: 'bottom' }}
-      />
-      <Calendar
-        value={selectedMonthDate}
-        onChange={(e) => {
-          if (e.value instanceof Date) {
-            onMonthChange(
-              new Date(
-                e.value.getFullYear(),
-                e.value.getMonth(),
-                1,
-                12,
-                0,
-                0
-              )
-            );
-          }
-        }}
-        view="month"
-        dateFormat="MM yy"
-        locale="pt-BR"
-        showIcon
-        inputClassName="text-center font-semibold border-none surface-ground w-11rem cursor-pointer"
-        className="month-picker-calendar"
-      />
-      <Button
-        icon="pi pi-chevron-right"
-        rounded
-        text
-        size="small"
-        onClick={handleNextMonth}
-        aria-label="Próximo mês"
-        tooltip="Próximo mês"
-        tooltipOptions={{ position: 'bottom' }}
-      />
-      <Button
-        label="Hoje"
-        icon="pi pi-calendar"
-        size="small"
-        text
-        onClick={handleCurrentMonth}
-        className="text-xs font-semibold"
-      />
-    </div>
-  );
-
-  const endContent = (
-    <div className="flex align-items-center flex-wrap gap-2">
-      <Button
-        icon="pi pi-credit-card"
-        label="Meus Cartões"
-        outlined
-        size="small"
-        onClick={onOpenCards}
-      />
-      <Button
-        icon="pi pi-tags"
-        label="Categorias"
-        outlined
-        size="small"
-        onClick={onOpenCategories}
-      />
-      <Button
-        icon="pi pi-send"
-        label="Telegram"
-        outlined
-        size="small"
-        onClick={onOpenTelegram}
-      />
-      <Button
-        icon="pi pi-sign-out"
-        label="Sair"
-        loading={signingOut}
-        outlined
-        size="small"
-        severity="secondary"
-        onClick={onSignOut}
-      />
-      <Button
-        icon={darkMode ? 'pi pi-sun' : 'pi pi-moon'}
-        rounded
-        outlined
-        size="small"
-        severity="secondary"
-        onClick={onToggleDarkMode}
-        aria-label="Alternar tema"
-        tooltip={darkMode ? 'Modo Claro' : 'Modo Escuro'}
-        tooltipOptions={{ position: 'bottom' }}
-      />
-      <Button
-        icon="pi pi-clock"
-        label="+ Conta a Pagar"
-        severity="warning"
-        size="small"
-        onClick={() =>
-          onOpenNewTransaction({ type: 'expense', status: 'pending' })
-        }
-      />
-      <Button
-        icon="pi pi-plus"
-        label="Novo Lançamento"
-        severity="success"
-        size="small"
-        onClick={() => onOpenNewTransaction()}
-      />
-    </div>
-  );
+  function moveMonth(offset: number) {
+    onMonthChange(new Date(selectedMonthDate.getFullYear(), selectedMonthDate.getMonth() + offset, 1, 12));
+  }
 
   return (
-    <header className="mb-4">
-      <Toolbar
-        start={startContent}
-        center={centerContent}
-        end={endContent}
-        className="border-round-xl shadow-1 surface-card px-3 py-2"
-      />
+    <header>
+      <div className="app-topbar">
+        <div className="app-width app-topbar-content">
+          <span className="app-brand">
+            <span className="app-brand-icon"><i className="pi pi-wallet" aria-hidden="true" /></span>
+            Economizaê
+          </span>
+          <div className="app-topbar-actions">
+            <button type="button" className="app-button app-button-primary" aria-label="Novo lançamento" onClick={onOpenNewTransaction}>
+              <i className="pi pi-plus" aria-hidden="true" />
+              <span className="new-entry-label">Novo lançamento</span>
+              <span className="new-entry-short" aria-hidden="true">Novo</span>
+            </button>
+            <button type="button" className="app-icon-button app-menu-trigger" aria-label="Menu da conta"
+              aria-haspopup="menu" aria-expanded={menuOpen} aria-controls="account-menu"
+              onClick={(event) => menuRef.current?.toggle(event)}>
+              <i className="pi pi-bars" aria-hidden="true" />
+            </button>
+            <Menu id="account-menu" ref={menuRef} model={options} popup popupAlignment="right"
+              className="app-account-menu" onShow={() => setMenuOpen(true)} onHide={() => setMenuOpen(false)} />
+          </div>
+        </div>
+      </div>
+
+      <div className="app-width app-page-heading">
+        <h1>Visão do mês</h1>
+        <div className="month-controls">
+          <div className="month-picker">
+            <button type="button" className="app-icon-button" aria-label="Mês anterior" onClick={() => moveMonth(-1)}>
+              <i className="pi pi-chevron-left" aria-hidden="true" />
+            </button>
+            <Calendar
+              value={selectedMonthDate}
+              onChange={({ value }) => {
+                if (value instanceof Date) onMonthChange(new Date(value.getFullYear(), value.getMonth(), 1, 12));
+              }}
+              ariaLabelledBy="selected-month-label"
+              view="month"
+              dateFormat="MM yy"
+              locale="pt-BR"
+              readOnlyInput
+              showOnFocus={false}
+              showIcon
+              className="app-month-calendar"
+            />
+            <span id="selected-month-label" className="sr-only">Mês selecionado</span>
+            <button type="button" className="app-icon-button" aria-label="Próximo mês" onClick={() => moveMonth(1)}>
+              <i className="pi pi-chevron-right" aria-hidden="true" />
+            </button>
+          </div>
+          {!isCurrentMonth && (
+            <button type="button" className="app-button app-button-text"
+              onClick={() => onMonthChange(new Date(now.getFullYear(), now.getMonth(), 1, 12))}>
+              Mês atual
+            </button>
+          )}
+        </div>
+      </div>
     </header>
   );
 }

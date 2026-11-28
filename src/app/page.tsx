@@ -1,6 +1,7 @@
 'use client';
 
 import React from 'react';
+import dynamic from 'next/dynamic';
 import type { Session, SupabaseClient } from '@supabase/supabase-js';
 import { Message } from 'primereact/message';
 import { Toast } from 'primereact/toast';
@@ -8,9 +9,9 @@ import { Dialog } from 'primereact/dialog';
 import { Button } from 'primereact/button';
 import Header from '@/components/Header';
 import BalanceAdjustmentDialog from '@/components/BalanceAdjustmentDialog';
+import InvoicePaymentDialog from '@/components/InvoicePaymentDialog';
 import SummaryCards from '@/components/SummaryCards';
 import BillsToPaySection from '@/components/BillsToPaySection';
-import CategoryCharts from '@/components/CategoryCharts';
 import TransactionList, {
   TransactionTabFilter
 } from '@/components/TransactionList';
@@ -21,18 +22,24 @@ import AuthScreen from '@/components/AuthScreen';
 import TelegramLinkDialog from '@/components/TelegramLinkDialog';
 import { supabase } from '@/lib/supabase';
 import {
+  CardInvoicePayment,
+  CardInvoiceSummary,
   Category,
   CreateTransactionInput,
+  InvoicePaymentInput,
   PaymentCard,
   Transaction
 } from '@/types/finance';
 import {
+  calculateCardInvoicesForMonth,
   calculateMonthlySummary,
   formatBRL,
   formatCompetenceMonthBR,
   formatDateBR,
   getCompetenceMonth,
-  getBalanceReferenceDate
+  getBalanceReferenceDate,
+  getBalanceToday,
+  getInvoiceDashboardTransactions
 } from '@/lib/finance-calculations';
 import { setupPrimeReactLocale } from '@/lib/primereact-locale';
 import { createFinanceRepository } from '@/services/finance-repository';
@@ -43,6 +50,17 @@ const legacyFinanceKeys = [
   'economizae_cards_v1',
   'economizae_seeded_v1'
 ];
+const emptyTransactions: Transaction[] = [];
+const emptyPayments: CardInvoicePayment[] = [];
+const CategoryCharts = dynamic(() => import('@/components/CategoryCharts'), {
+  loading: () => <p role="status" className="empty-state">Carregando gráficos…</p>
+});
+const dashboardViews = [
+  { id: 'transactions', label: 'Lançamentos' },
+  { id: 'bills', label: 'Contas a pagar' },
+  { id: 'analysis', label: 'Análise' }
+] as const;
+type DashboardView = typeof dashboardViews[number]['id'];
 
 export default function HomePage() {
   const [darkMode, setDarkMode] = React.useState(false);
@@ -158,13 +176,20 @@ function Dashboard({
     [client, userId]
   );
   const toastRef = React.useRef<Toast>(null);
+  const activityRef = React.useRef<HTMLDivElement>(null);
+  const [view, setView] = React.useState<DashboardView>('transactions');
 
   const [selectedMonthDate, setSelectedMonthDate] = React.useState<Date>(() => {
     const now = new Date();
     return new Date(now.getFullYear(), now.getMonth(), 1, 12, 0, 0);
   });
 
-  const [transactions, setTransactions] = React.useState<Transaction[]>([]);
+  const [monthData, setMonthData] = React.useState<{
+    month: string;
+    transactions: Transaction[];
+    payments: CardInvoicePayment[];
+  } | null>(null);
+  const [creditUsage, setCreditUsage] = React.useState<ReadonlyMap<string, number>>(() => new Map());
   const [categories, setCategories] = React.useState<Category[]>([]);
   const [cards, setCards] = React.useState<PaymentCard[]>([]);
   const [activeTab, setActiveTab] =
@@ -188,6 +213,12 @@ function Dashboard({
   const [cardModalVisible, setCardModalVisible] = React.useState(false);
   const [telegramVisible, setTelegramVisible] = React.useState(false);
   const [deletingTx, setDeletingTx] = React.useState<Transaction | null>(null);
+  const [invoiceToPay, setInvoiceToPay] = React.useState<{
+    invoice: CardInvoiceSummary;
+    settleFull: boolean;
+  } | null>(null);
+  const [paymentToUndo, setPaymentToUndo] = React.useState<CardInvoicePayment | null>(null);
+  const [undoingPayment, setUndoingPayment] = React.useState(false);
 
   const competenceMonth = React.useMemo(
     () => getCompetenceMonth(selectedMonthDate),
@@ -211,16 +242,19 @@ function Dashboard({
     const referenceDate = getBalanceReferenceDate(competenceMonth);
 
     try {
-      const [cats, loadedCards, txs, cashBalance] = await Promise.all([
+      const [cats, loadedCards, txs, cashBalance, payments, usage] = await Promise.all([
         financeRepository.listCategories(),
         financeRepository.listCards(),
         financeRepository.listTransactionsByMonth(competenceMonth),
-        financeRepository.getRealBalance(referenceDate)
+        financeRepository.getRealBalance(referenceDate),
+        financeRepository.listInvoicePayments(competenceMonth),
+        financeRepository.getCardCreditUsage()
       ]);
       if (requestId.current !== id) return;
       setCategories(cats);
       setCards(loadedCards);
-      setTransactions(txs);
+      setMonthData({ month: competenceMonth, transactions: txs, payments });
+      setCreditUsage(usage);
       setRealBalance({ month: competenceMonth, date: referenceDate, amount: cashBalance });
       setLoadError(null);
     } catch (error) {
@@ -239,9 +273,20 @@ function Dashboard({
   }, [loadData]);
 
   const displayedBalance = realBalance?.month === competenceMonth ? realBalance : null;
+  const transactions = monthData?.month === competenceMonth ? monthData.transactions : emptyTransactions;
+  const payments = monthData?.month === competenceMonth ? monthData.payments : emptyPayments;
+  const today = getBalanceToday();
+  const invoices = React.useMemo(
+    () => calculateCardInvoicesForMonth(transactions, cards, competenceMonth, today, payments),
+    [transactions, cards, competenceMonth, today, payments]
+  );
+  const { purchases, financialEntries } = React.useMemo(
+    () => getInvoiceDashboardTransactions(transactions, invoices),
+    [transactions, invoices]
+  );
   const summary = React.useMemo(
-    () => calculateMonthlySummary(transactions, undefined, displayedBalance?.amount),
-    [transactions, displayedBalance]
+    () => calculateMonthlySummary(financialEntries, today, displayedBalance?.amount),
+    [financialEntries, today, displayedBalance]
   );
 
   async function handleSaveBalance(date: string, amount: number) {
@@ -347,21 +392,36 @@ function Dashboard({
     });
   };
 
-  const handlePayCardInvoice = async (cardId: string, cardName: string) => {
-    const paidCount = await financeRepository.payCardInvoice(
-      cardId,
-      competenceMonth
-    );
+  async function handlePayCardInvoice(payment: InvoicePaymentInput) {
+    try {
+      await financeRepository.recordInvoicePayment(payment);
+    } catch (error) {
+      await loadData();
+      throw error;
+    }
     await loadData();
     toastRef.current?.show({
       severity: 'success',
-      summary: `Fatura ${cardName} Quitada!`,
-      detail: `${paidCount} compra(s) da fatura de ${formatCompetenceMonthBR(
-        competenceMonth
-      )} marcada(s) como paga(s).`,
+      summary: 'Pagamento registrado',
+      detail: `${formatBRL(payment.amount)} em ${formatDateBR(payment.paid_at)}`,
       life: 3500
     });
-  };
+  }
+
+  async function handleUndoInvoicePayment() {
+    if (!paymentToUndo || undoingPayment) return;
+    setUndoingPayment(true);
+    try {
+      await financeRepository.undoInvoicePayment(paymentToUndo.id);
+      setPaymentToUndo(null);
+      await loadData();
+      toastRef.current?.show({ severity: 'success', summary: 'Pagamento desfeito', life: 3000 });
+    } catch (error) {
+      showActionError(error);
+    } finally {
+      setUndoingPayment(false);
+    }
+  }
 
   const handleConfirmDelete = async (scope: 'single' | 'all_group') => {
     if (!deletingTx) return;
@@ -452,28 +512,35 @@ function Dashboard({
     return selectedMonthDate;
   }, [selectedMonthDate]);
 
-  return (
-    <main className="min-h-screen px-3 py-3 md:px-5 md:py-4 max-w-screen">
-      <Toast ref={toastRef} position="bottom-right" />
+  function openActivity(nextView: DashboardView, filter?: TransactionTabFilter) {
+    if (filter) setActiveTab(filter);
+    setView(nextView);
+    activityRef.current?.focus({ preventScroll: true });
+    activityRef.current?.scrollIntoView({ block: 'nearest' });
+  }
 
-      <div className="mx-auto" style={{ maxWidth: '1400px' }}>
-        <Header
-          selectedMonthDate={selectedMonthDate}
-          onMonthChange={setSelectedMonthDate}
-          onOpenNewTransaction={handleOpenNewTransaction}
-          onOpenCards={() => setCardModalVisible(true)}
-          onOpenCategories={() => setCatModalVisible(true)}
-          onOpenTelegram={() => setTelegramVisible(true)}
-          onSignOut={handleSignOut}
-          signingOut={signingOut}
-          darkMode={darkMode}
-          onToggleDarkMode={onToggleDarkMode}
-          userEmail={userEmail}
-        />
+  return (
+    <div className="app-shell">
+      <Toast ref={toastRef} position="bottom-right" className="app-toast" />
+
+      <Header
+        selectedMonthDate={selectedMonthDate}
+        onMonthChange={setSelectedMonthDate}
+        onOpenNewTransaction={handleOpenNewTransaction}
+        onOpenCards={() => setCardModalVisible(true)}
+        onOpenCategories={() => setCatModalVisible(true)}
+        onOpenTelegram={() => setTelegramVisible(true)}
+        onSignOut={handleSignOut}
+        signingOut={signingOut}
+        darkMode={darkMode}
+        onToggleDarkMode={onToggleDarkMode}
+        userEmail={userEmail}
+      />
+      <main className="app-width app-main">
         {telegramVisible && <TelegramLinkDialog client={client} onClose={() => setTelegramVisible(false)} />}
 
         {loadError && (
-          <div className="flex align-items-center gap-2 mb-3">
+          <div className="flex flex-wrap align-items-center gap-2 mb-3">
             <Message severity="error" text={`Erro ao carregar dados. ${loadError}`} />
             <Button label="Tentar novamente" text onClick={loadData} />
           </div>
@@ -481,40 +548,94 @@ function Dashboard({
 
         <SummaryCards
           summary={summary}
-          onFilterSelect={(tab) => setActiveTab(tab)}
           balanceDate={displayedBalance?.date ?? null}
           onEditBalance={() => setEditingBalance(true)}
+          onSelectIncome={() => openActivity('transactions', 'income')}
+          onSelectPaid={() => openActivity('transactions', 'expense_paid')}
+          onSelectBills={() => openActivity('bills')}
         />
 
-        <BillsToPaySection
-          transactions={transactions}
-          categories={categories}
-          cards={cards}
-          competenceMonth={competenceMonth}
-          onTogglePaid={(tx) => handleToggleStatus(tx).catch(showActionError)}
-          onPayCardInvoice={(id, name) => handlePayCardInvoice(id, name).catch(showActionError)}
-          onEdit={handleOpenEditTransaction}
-          onOpenNewBill={handleOpenNewTransaction}
-        />
+        <div ref={activityRef} tabIndex={-1} className="activity" role="group" aria-label="Movimentação do mês">
+          <nav className="activity-nav" aria-label="Visões do mês">
+            {dashboardViews.map(({ id, label }) => (
+              <button key={id} type="button" aria-pressed={view === id} aria-controls={`view-${id}`}
+                onClick={() => setView(id)}>
+                {label}
+              </button>
+            ))}
+          </nav>
 
-        <CategoryCharts
-          transactions={transactions}
-          categories={categories}
-          summary={summary}
-          darkMode={darkMode}
-        />
+          <div id="view-transactions" hidden={view !== 'transactions'}>
+            <TransactionList
+              transactions={activeTab === 'all' ? purchases : financialEntries}
+              categories={categories}
+              cards={cards}
+              activeTab={activeTab}
+              onTabChange={setActiveTab}
+              onToggleStatus={(tx) => handleToggleStatus(tx).catch(showActionError)}
+              onEdit={handleOpenEditTransaction}
+              onDeleteRequest={setDeletingTx}
+            />
+          </div>
 
-        <TransactionList
-          transactions={transactions}
-          categories={categories}
-          cards={cards}
-          activeTab={activeTab}
-          onTabChange={setActiveTab}
-          onToggleStatus={(tx) => handleToggleStatus(tx).catch(showActionError)}
-          onEdit={handleOpenEditTransaction}
-          onDeleteRequest={(tx) => setDeletingTx(tx)}
+          <div id="view-bills" hidden={view !== 'bills'}>
+            {view === 'bills' && (
+              <BillsToPaySection
+                transactions={financialEntries}
+                categories={categories}
+                cards={cards}
+                invoices={invoices}
+                creditUsage={creditUsage}
+                onTogglePaid={(tx) => handleToggleStatus(tx).catch(showActionError)}
+                onPayCardInvoice={(invoice, settleFull) => setInvoiceToPay({ invoice, settleFull })}
+                onUndoInvoicePayment={setPaymentToUndo}
+                onEdit={handleOpenEditTransaction}
+                onOpenNewBill={handleOpenNewTransaction}
+              />
+            )}
+          </div>
+
+          <div id="view-analysis" hidden={view !== 'analysis'}>
+            {view === 'analysis' && (
+              <CategoryCharts
+                transactions={transactions}
+                categories={categories}
+                summary={summary}
+                darkMode={darkMode}
+                hasInvoicePayments={payments.length > 0}
+              />
+            )}
+          </div>
+        </div>
+      </main>
+
+      {invoiceToPay && (
+        <InvoicePaymentDialog
+          {...invoiceToPay}
+          onSave={handlePayCardInvoice}
+          onHide={() => setInvoiceToPay(null)}
         />
-      </div>
+      )}
+
+      {paymentToUndo && (
+        <Dialog
+          header="Desfazer pagamento"
+          visible
+          modal
+          closable={!undoingPayment}
+          closeOnEscape={!undoingPayment}
+          onHide={() => setPaymentToUndo(null)}
+          style={{ width: 'min(92vw, 27rem)' }}
+        >
+          <p className="mt-0">
+            Desfazer o pagamento de <strong>{formatBRL(paymentToUndo.amount)}</strong> registrado em {formatDateBR(paymentToUndo.paid_at)}?
+          </p>
+          <div className="flex flex-wrap justify-content-end gap-2">
+            <Button label="Cancelar" text disabled={undoingPayment} onClick={() => setPaymentToUndo(null)} />
+            <Button label="Desfazer pagamento" severity="danger" loading={undoingPayment} onClick={handleUndoInvoicePayment} />
+          </div>
+        </Dialog>
+      )}
 
       {editingBalance && (
         <BalanceAdjustmentDialog
@@ -602,7 +723,7 @@ function Dashboard({
                 />
               </div>
             ) : (
-              <div className="flex justify-content-end gap-2 mt-2">
+              <div className="flex flex-wrap justify-content-end gap-2 mt-2">
                 <Button
                   label="Cancelar"
                   text
@@ -620,6 +741,6 @@ function Dashboard({
           </div>
         )}
       </Dialog>
-    </main>
+    </div>
   );
 }

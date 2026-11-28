@@ -1,7 +1,6 @@
 'use client';
 
 import React from 'react';
-import { Card } from 'primereact/card';
 import { Chart } from 'primereact/chart';
 import { ProgressBar } from 'primereact/progressbar';
 import {
@@ -19,13 +18,15 @@ interface CategoryChartsProps {
   categories: Category[];
   summary: MonthlySummary;
   darkMode: boolean;
+  hasInvoicePayments: boolean;
 }
 
 export default function CategoryCharts({
   transactions,
   categories,
   summary,
-  darkMode
+  darkMode,
+  hasInvoicePayments
 }: CategoryChartsProps) {
   const expenseBreakdown = React.useMemo(
     () => calculateCategoryBreakdown(transactions, categories, 'expense'),
@@ -44,7 +45,7 @@ export default function CategoryCharts({
           backgroundColor: expenseBreakdown.map((item) => item.color),
           hoverOffset: 6,
           borderWidth: 2,
-          borderColor: darkMode ? '#1F2937' : '#FFFFFF'
+          borderColor: darkMode ? '#192720' : '#FFFFFF'
         }
       ]
     };
@@ -55,31 +56,24 @@ export default function CategoryCharts({
       cutout: '65%',
       maintainAspectRatio: false,
       plugins: {
-        legend: {
-          position: 'bottom' as const,
-          labels: {
-            color: textColor,
-            usePointStyle: true,
-            padding: 14
-          }
-        }
+        legend: { display: false }
       }
     };
-  }, [textColor]);
+  }, []);
 
   const barData = React.useMemo(() => {
     return {
       labels: [
-        'Entradas Recebidas',
-        'Entradas a Receber',
-        'Saídas Pagas',
-        'Contas a Pagar'
+        'Recebido',
+        'A receber',
+        'Pago',
+        'A pagar'
       ],
       datasets: [
         {
           label: 'Valores no Mês (R$)',
-          backgroundColor: ['#10B981', '#34D399', '#3B82F6', '#F97316'],
-          borderRadius: 8,
+          backgroundColor: ['#3f765d', '#80ab91', '#47646b', '#b48444'],
+          borderRadius: 3,
           data: [
             summary.incomeReceived,
             summary.incomePending,
@@ -94,6 +88,7 @@ export default function CategoryCharts({
   const barOptions = React.useMemo(() => {
     return {
       maintainAspectRatio: false,
+      indexAxis: 'y' as const,
       plugins: {
         legend: {
           display: false
@@ -103,10 +98,10 @@ export default function CategoryCharts({
         x: {
           ticks: {
             color: textColor,
-            font: { size: 11 }
+            maxTicksLimit: 5
           },
           grid: {
-            display: false
+            color: gridColor
           }
         },
         y: {
@@ -114,7 +109,7 @@ export default function CategoryCharts({
             color: textColor
           },
           grid: {
-            color: gridColor
+            display: false
           }
         }
       }
@@ -122,104 +117,54 @@ export default function CategoryCharts({
   }, [textColor, gridColor]);
 
   return (
-    <div className="grid mb-4">
-      {/* GRÁFICO 1: DESPESAS POR CATEGORIA */}
-      <div className="col-12 lg:col-6">
-        <Card className="h-full shadow-1 border-round-xl">
-          <div className="flex align-items-center justify-content-between mb-3">
-            <div className="flex align-items-center gap-2">
-              <i className="pi pi-chart-pie text-primary text-xl" />
-              <div>
-                <span className="font-bold text-lg">
-                  Saídas e Contas por Categoria
-                </span>
-                <p className="m-0 text-xs text-color-secondary">
-                  Soma de saídas pagas + contas a pagar do mês
-                </p>
-              </div>
-            </div>
-          </div>
-
-          {expenseBreakdown.length === 0 ? (
-            <div className="text-center py-5 text-color-secondary">
-              <i className="pi pi-inbox text-3xl mb-2 block" />
-              Nenhuma saída ou conta a pagar registrada neste mês.
-            </div>
-          ) : (
-            <div className="grid align-items-center">
-              <div className="col-12 md:col-6">
-                <div style={{ height: '230px' }}>
-                  <Chart
-                    type="doughnut"
-                    data={doughnutData}
-                    options={doughnutOptions}
-                    className="w-full h-full"
-                  />
-                </div>
-              </div>
-              <div className="col-12 md:col-6">
-                <div className="flex flex-column gap-3 max-h-15rem overflow-y-auto pr-1">
-                  {expenseBreakdown.map((item) => (
-                    <div key={item.categoryId}>
-                      <div className="flex justify-content-between align-items-center text-xs mb-1">
-                        <span className="font-semibold flex align-items-center gap-2">
-                          <i
-                            className={`pi ${item.icon}`}
-                            style={{ color: item.color }}
-                          />
-                          {item.categoryName}
-                        </span>
-                        <span>
-                          <strong>{formatBRL(item.totalAmount)}</strong> (
-                          {item.percentage}%)
-                        </span>
-                      </div>
-                      <ProgressBar
-                        value={item.percentage}
-                        showValue={false}
-                        color={item.color}
-                        style={{ height: '6px' }}
-                      />
-                      <div className="flex justify-content-between text-xs text-color-secondary mt-1">
-                        <span>Pago: {formatBRL(item.paidAmount)}</span>
-                        <span>Pendente: {formatBRL(item.pendingAmount)}</span>
-                      </div>
+    <div className="analysis-grid">
+      <section className="ledger-panel" aria-labelledby="category-chart-title">
+        <div className="ledger-heading ledger-section-heading">
+          <h2 id="category-chart-title">Despesas por categoria</h2>
+        </div>
+        {expenseBreakdown.length === 0 ? (
+          <p className="empty-state">Nenhuma despesa neste mês.</p>
+        ) : (
+          <div className="analysis-content">
+            <Chart type="doughnut" data={doughnutData} options={doughnutOptions}
+              className="category-chart" aria-hidden="true" />
+            <ul className="category-breakdown">
+              {expenseBreakdown.map((item) => (
+                <li key={item.categoryId}>
+                  <div className="category-breakdown-value">
+                    <span><i style={{ background: item.color }} aria-hidden="true" />{item.categoryName}</span>
+                    <strong>{formatBRL(item.totalAmount)}</strong>
+                  </div>
+                  <ProgressBar value={item.percentage} showValue={false} color={item.color}
+                    aria-label={`Parcela das despesas em ${item.categoryName}`} className="invoice-progress" />
+                  {!hasInvoicePayments && (
+                    <div className="category-breakdown-value ledger-meta">
+                      <span>Pago {formatBRL(item.paidAmount)}</span>
+                      <span>Pendente {formatBRL(item.pendingAmount)}</span>
                     </div>
-                  ))}
-                </div>
-              </div>
-            </div>
-          )}
-        </Card>
-      </div>
-
-      {/* GRÁFICO 2: BALANÇO MENSAL (ENTRADAS VS SAÍDAS VS CONTAS A PAGAR) */}
-      <div className="col-12 lg:col-6">
-        <Card className="h-full shadow-1 border-round-xl">
-          <div className="flex align-items-center justify-content-between mb-3">
-            <div className="flex align-items-center gap-2">
-              <i className="pi pi-chart-bar text-primary text-xl" />
-              <div>
-                <span className="font-bold text-lg">
-                  Comparativo do Fluxo no Mês
-                </span>
-                <p className="m-0 text-xs text-color-secondary">
-                  Entradas (Recebidas/A receber) vs. Saídas Pagas e Contas a Pagar
-                </p>
-              </div>
-            </div>
+                  )}
+                </li>
+              ))}
+            </ul>
           </div>
-
-          <div style={{ height: '230px' }}>
-            <Chart
-              type="bar"
-              data={barData}
-              options={barOptions}
-              className="w-full h-full"
-            />
-          </div>
-        </Card>
-      </div>
+        )}
+      </section>
+      <section className="ledger-panel" aria-labelledby="cash-flow-title">
+        <div className="ledger-heading ledger-section-heading">
+          <h2 id="cash-flow-title">Fluxo do mês</h2>
+        </div>
+        <div className="analysis-content">
+          <Chart type="bar" data={barData} options={barOptions} className="cash-flow-chart" aria-hidden="true" />
+          <dl className="cash-flow-values">
+            {barData.labels.map((label, index) => (
+              <div key={label}>
+                <dt>{label}</dt>
+                <dd>{formatBRL(barData.datasets[0].data[index])}</dd>
+              </div>
+            ))}
+          </dl>
+        </div>
+      </section>
     </div>
   );
 }

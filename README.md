@@ -13,6 +13,7 @@ Aplicativo web responsivo construído com **Next.js (App Router)**, **TypeScript
     - **Saldo Previsto no Fim do Mês**: saldo real acrescido das entradas pendentes e descontado das despesas pendentes do mês selecionado.
 - **Recorrência e Parcelamentos**:
   - Lançamentos **Únicos**, **Fixos Mensais** (12 meses) e **Parcelados** (`2x` a `60x`, com opção de registrar no histórico parcelas já pagas).
+- **Faturas de cartão** com pagamentos parciais ou integrais, histórico e uso atual do limite considerando todas as parcelas em aberto.
 - **Gráficos Interativos (`PrimeReact Chart` / `Chart.js`)**:
   - Rosca de Despesas por Categoria (detalhando Pago vs. Pendente) e Barras de Fluxo Mensal.
 - **Contas individuais**. Cada pessoa entra com e-mail e senha e acessa seus dados no Supabase.
@@ -34,7 +35,7 @@ Acesse `http://localhost:3000` no navegador.
 
 ## Configurando o Supabase
 
-1. No SQL Editor do Supabase, execute [supabase/schema.sql](./supabase/schema.sql) em um banco novo. Para um banco que já recebeu o schema anterior, aplique as atualizações que ainda faltam: [supabase/account-access.sql](./supabase/account-access.sql) para o login e [supabase/balance-adjustments.sql](./supabase/balance-adjustments.sql) para o saldo acumulado.
+1. No SQL Editor do Supabase, execute [supabase/schema.sql](./supabase/schema.sql) em um banco novo. Em um banco existente, aplique as atualizações pendentes nesta ordem. Primeiro, [supabase/account-access.sql](./supabase/account-access.sql) para o login, depois [supabase/balance-adjustments.sql](./supabase/balance-adjustments.sql) para o saldo acumulado e, por último, [supabase/card-invoice-payments.sql](./supabase/card-invoice-payments.sql) para os pagamentos e o uso do limite do cartão. Aplique a migração antes de publicar a interface.
 2. Copie `.env.example` para `.env.local` e preencha `NEXT_PUBLIC_SUPABASE_URL` e `NEXT_PUBLIC_SUPABASE_ANON_KEY`. Use a chave pública Publishable ou a chave `anon` legada.
 3. Para publicar na Vercel, configure as mesmas variáveis em **Production** antes do deploy.
 4. No Supabase Auth, habilite o cadastro por e-mail e **Confirm email**, defina a **Site URL** como a URL de produção e configure SMTP para enviar confirmações a usuários externos.
@@ -45,7 +46,7 @@ Ao abrir a nova versão na mesma origem, o navegador remove os antigos dados fin
 
 ## Ativando o Telegram com Gemini
 
-1. Aplique [supabase/telegram.sql](./supabase/telegram.sql) no SQL Editor do Supabase depois de configurar o esquema principal.
+1. Depois de configurar o esquema principal e os pagamentos de fatura, aplique [supabase/telegram.sql](./supabase/telegram.sql) e [supabase/telegram-finance.sql](./supabase/telegram-finance.sql), nessa ordem. Em uma instalação com o Telegram já configurado, aplique `telegram-finance.sql` antes de publicar o webhook atualizado.
 2. No ambiente do servidor, configure `TELEGRAM_BOT_TOKEN` (do BotFather), `GEMINI_API_KEY`, `SUPABASE_SERVICE_ROLE_KEY` e `TELEGRAM_WEBHOOK_SECRET`. Gere um segredo exclusivo para o webhook com `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`. `GEMINI_MODEL` é opcional e usa `gemini-3.1-flash-lite` por padrão. Essas variáveis são privadas. Para usar o plano gratuito do Gemini, use uma chave de um projeto sem faturamento ativo e com cota disponível para o modelo.
 3. Publique a aplicação com essas variáveis. Na Vercel, copie o **domínio público de produção** em **Settings → Domains**. Use um domínio que abra sem login da Vercel. Com o mesmo token do bot e o mesmo segredo do webhook disponíveis no terminal, rode o comando abaixo com Node.js 20.6 ou mais recente e substitua o endereço pelo domínio do seu projeto:
 
@@ -57,7 +58,9 @@ Ao abrir a nova versão na mesma origem, o navegador remove os antigos dados fin
 4. No Economizaê, vá a **Telegram → Vincular Telegram → Abrir bot no Telegram**. Toque em **Iniciar** no bot e volte ao site para escolher **Verificar vínculo**.
 5. Envie `-25 corte de cabelo`, confira o resumo e toque em **Confirmar**. O painel mostra o lançamento ao voltar à aba ou atualizar a página. Para registrar só a parcela atual e as seguintes, envie uma mensagem como `R$ 120 por parcela da geladeira, parcela 3 de 10 no Nubank, vence em 10/12 e ainda não paguei`.
 
-O bot atende em conversas individuais vinculadas e pede confirmação antes de qualquer lançamento. **Desvincular Telegram** invalida os rascunhos daquele chat. Mensagens financeiras são processadas pelo Gemini, e o Google pode usar o texto para melhorar seus produtos no plano gratuito.
+O bot atende em conversas individuais vinculadas e pede confirmação antes de qualquer lançamento. **Desvincular Telegram** invalida os rascunhos daquele chat. O Gemini processa as mensagens financeiras e os nomes das categorias cadastradas. No plano gratuito, o Google pode usar o texto para melhorar seus produtos.
+
+O bot registra despesas, receitas recebidas ou a receber e pagamentos parciais ou integrais de faturas. Exemplos de mensagens são “Recebi R$ 300 por um freela” e “Adiantei R$ 200 da fatura do Nubank ontem”. Responda à mensagem com a pergunta para continuar o mesmo lançamento. Quando o bot perguntar pela categoria, você também pode responder “sem categoria”.
 
 Se o bot ficar em silêncio, consulte o endereço registrado e o último erro de entrega. Esse comando só precisa do `TELEGRAM_BOT_TOKEN` local e não altera o webhook:
 

@@ -57,11 +57,11 @@ export default function AuthScreen({
   };
 
   return (
-    <main className="min-h-screen flex align-items-center justify-content-center p-3">
-      <section className="surface-card border-1 surface-border border-round-xl shadow-2 p-4 w-full" style={{ maxWidth: '26rem' }}>
-        <div className="flex align-items-center gap-2">
-          <i className="pi pi-wallet text-primary text-xl" aria-hidden="true" />
-          <span className="font-bold text-xl">Economizaê</span>
+    <main className="auth-screen">
+      <section className="auth-panel">
+        <div className="app-brand">
+          <span className="app-brand-icon"><i className="pi pi-wallet" aria-hidden="true" /></span>
+          Economizaê
         </div>
         <h1 className="text-2xl mt-4 mb-3">{isSignUp ? 'Criar conta' : 'Entrar'}</h1>
         {sessionError && (
@@ -103,7 +103,7 @@ export default function AuthScreen({
               required
             />
           </div>
-          <div className="flex justify-content-between align-items-center">
+          <div className="auth-actions">
             <Button
               type="button"
               label={
@@ -122,7 +122,7 @@ export default function AuthScreen({
             <Button
               type="submit"
               label={isSignUp ? 'Cadastrar' : 'Entrar'}
-              icon="pi pi-user"
+              className="app-button app-button-primary"
               loading={loading}
             />
           </div>
